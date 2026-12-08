@@ -1112,13 +1112,14 @@ pub(in crate::app) fn settings_hpsdr_tab(
             ));
             if ui.button("Start calibration").clicked() {
                 wizard.active = true;
-                // Every point in this table is an actual keyed measurement;
-                // the first one is the lowest TX power used for calibration.
+                // The first point is a measured detector baseline at zero RF
+                // output. It is not assumed to be ADC count zero: detectors such
+                // as the AD8307 have a non-zero output at their noise floor.
                 wizard.points.clear();
                 wizard.power_entry.clear();
                 wizard.use_dbm = true;
                 wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
-                wizard.status = "Key the transmitter at its lowest power, measure it, then record the reading.".into();
+                wizard.status = "Set TX output to zero watts, key the transmitter, let the FWD detector settle, then record the zero-watt reference.".into();
             }
         });
         if !cfg.hpsdr.power_meter.points.is_empty() {
@@ -1134,7 +1135,23 @@ pub(in crate::app) fn settings_hpsdr_tab(
             });
         }
     } else {
-        ui.label("Key the transmitter with the CW key and keep it keyed throughout calibration. Let the FWD reading settle at each TX Power setting.");
+        ui.label("Use the CW key and keep the transmitter keyed while taking readings. First record the detector baseline with zero RF output; then increase TX Power for each measured point.");
+        if wizard.points.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Zero-watt reference");
+                let fwd = detector_readings.map(|(fwd, _)| fwd);
+                ui.label(match fwd {
+                    Some(v) => format!("FWD detector: {v:.0}"),
+                    None => "FWD detector: unavailable — key TX".into(),
+                });
+                if ui.add_enabled(fwd.is_some(), egui::Button::new("Record zero reference")).clicked() {
+                    if let Some(reading) = fwd {
+                        wizard.points.push(sdroxide_types::PowerCalibrationPoint { reading, power_w: 0.0 });
+                        wizard.status = format!("Zero-watt reference recorded at detector reading {reading:.0}. Set the lowest useful TX Power, measure the RF output with TinySA, and record the first power point.");
+                    }
+                }
+            });
+        }
         ui.horizontal(|ui| {
             ui.label("Measured power unit");
             ComboBox::from_id_salt("hpsdr-power-cal-units")
@@ -1164,7 +1181,9 @@ pub(in crate::app) fn settings_hpsdr_tab(
                     (Ok(value), Some(reading)) if value.is_finite() => {
                         let power_w = if wizard.use_dbm { 10.0_f32.powf((value - 30.0) / 10.0) } else { value };
                         let previous = wizard.points.last().copied();
-                        if !power_w.is_finite() || power_w <= 0.0 {
+                        if previous.is_none_or(|p| p.power_w != 0.0) {
+                            wizard.status = "Record the zero-watt detector reference before recording measured power.".into();
+                        } else if !power_w.is_finite() || power_w <= 0.0 {
                             wizard.status = "Enter a positive, finite measured power.".into();
                         } else if previous.is_some_and(|p| reading <= p.reading || power_w < p.power_w) {
                             wizard.status = "This point must have a higher FWD reading and no lower power than the previous point.".into();
@@ -1198,7 +1217,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 wizard.status.clear();
             }
             let calibration = sdroxide_types::PowerMeterCalibration { full_scale_w: wizard.full_scale_w, points: wizard.points.clone() };
-            let valid = wizard.points.len() >= 2 && calibration.validate().is_ok();
+            let valid = wizard.points.len() >= 3 && calibration.validate().is_ok();
             if ui.add_enabled(valid, egui::Button::new("Write Table")).clicked() {
                 cfg.hpsdr.power_meter = calibration;
                 cmds.push(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen: false });
