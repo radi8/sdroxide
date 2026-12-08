@@ -146,6 +146,14 @@ pub struct TxMeters {
     /// [`TxTelemetry::rfl_w`].
     #[serde(default)]
     pub rfl_w: Option<f32>,
+    /// Raw input from the forward power detector, in that detector's units
+    /// (for example an ADC count or voltage). This is not a wattage reading.
+    #[serde(default)]
+    pub fwd_detector: Option<f32>,
+    /// Raw input from the reverse power detector, in that detector's units.
+    /// This is not a wattage reading.
+    #[serde(default)]
+    pub rev_detector: Option<f32>,
 }
 
 /// TX-side telemetry a rig reports out-of-band (CAT / TCI): forward power,
