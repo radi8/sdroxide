@@ -353,7 +353,7 @@ mod power_meter_calibration_tests {
         assert_eq!(calibration.power_w_at(100), Some(0.0));
         assert_eq!(calibration.power_w_at(150), Some(0.1));
         assert_eq!(calibration.power_w_at(200), Some(0.2));
-        assert_eq!(calibration.power_w_at(400), Some(5.1));
+        assert!((calibration.power_w_at(400).unwrap() - 5.1).abs() < 1e-5);
         assert_eq!(calibration.power_w_at(600), Some(10.0));
         assert_eq!(calibration.power_w_at(800), Some(55.0));
         assert_eq!(calibration.power_w_at(1000), Some(100.0));
