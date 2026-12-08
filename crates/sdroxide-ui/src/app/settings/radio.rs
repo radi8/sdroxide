@@ -1099,6 +1099,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
     ui.separator();
     ui.add_space(4.0);
     ui.label(RichText::new("Transmit power calibration").size(14.0).strong().color(crate::theme::CYAN()));
+    ui.label(RichText::new("The calibration is made from forward detector readings and measured RF output power.").weak());
     ui.add_space(3.0);
     if !wizard.active {
         ui.horizontal(|ui| {
@@ -1111,9 +1112,9 @@ pub(in crate::app) fn settings_hpsdr_tab(
             ));
             if ui.button("Start calibration").clicked() {
                 wizard.active = true;
-                // The curve's origin is a mathematical zero reference. The
-                // first recorded point is the lowest non-zero TX power.
-                wizard.points = vec![sdroxide_types::PowerCalibrationPoint { reading: 0.0, power_w: 0.0 }];
+                // Every point in this table is an actual keyed measurement;
+                // the first one is the lowest TX power used for calibration.
+                wizard.points.clear();
                 wizard.power_entry.clear();
                 wizard.use_dbm = true;
                 wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
@@ -1133,7 +1134,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
             });
         }
     } else {
-        ui.label("Keep the transmitter keyed. Allow the detector reading to settle at each power setting.");
+        ui.label("Key the transmitter with the CW key and keep it keyed throughout calibration. Let the FWD reading settle at each TX Power setting.");
         ui.horizontal(|ui| {
             ui.label("Measured power unit");
             ComboBox::from_id_salt("hpsdr-power-cal-units")
@@ -1154,7 +1155,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 });
         });
         ui.horizontal(|ui| {
-            ui.label(if wizard.use_dbm { "TinySA power (dBm)" } else { "Measured power (W)" });
+            ui.label(if wizard.use_dbm { "TinySA power (dBm, 50 Ω)" } else { "Measured power (W)" });
             ui.add(egui::TextEdit::singleline(&mut wizard.power_entry).desired_width(100.0).hint_text(if wizard.use_dbm { "-10.0" } else { "0.1" }));
             let fwd = detector_readings.map(|(fwd, _)| fwd);
             ui.label(match fwd { Some(v) => format!("FWD detector: {v:.0}"), None => "FWD detector: unavailable — key TX".into() });
@@ -1172,7 +1173,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                         } else {
                             wizard.points.push(sdroxide_types::PowerCalibrationPoint { reading, power_w });
                             wizard.power_entry.clear();
-                            wizard.status = format!("Recorded point {}. Advance the TX Power slider, measure again, and record the next point.", wizard.points.len() - 1);
+                            wizard.status = format!("Recorded point {}. Advance the TX Power slider, measure again, and record the next point.", wizard.points.len());
                         }
                     }
                     (Ok(_), _) => wizard.status = "The measured power must be a finite number.".into(),
@@ -1197,7 +1198,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 wizard.status.clear();
             }
             let calibration = sdroxide_types::PowerMeterCalibration { full_scale_w: wizard.full_scale_w, points: wizard.points.clone() };
-            let valid = wizard.points.len() >= 3 && calibration.validate().is_ok();
+            let valid = wizard.points.len() >= 2 && calibration.validate().is_ok();
             if ui.add_enabled(valid, egui::Button::new("Write Table")).clicked() {
                 cfg.hpsdr.power_meter = calibration;
                 cmds.push(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen: false });
