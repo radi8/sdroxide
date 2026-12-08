@@ -5905,6 +5905,7 @@ fn engine_thread(
                 // IQ sources have no such sensor and leave both `None` (the meter
                 // then falls back to showing drive-side ALC).
                 let tele = engine.source.tx_telemetry().unwrap_or_default();
+                let detector_readings = engine.source.power_detector_readings();
                 // The rig's own ALC where it reports one, our modulator's peak
                 // otherwise. They are different measurements and the rig's is
                 // the one that answers the operator's question: `alc_peak` is
@@ -6033,7 +6034,15 @@ fn engine_thread(
                         // amplifier trips on its own SWR by itself.
                         let (fwd_w, swr, rfl_w) =
                             engine.amp_tx_meter(tele.fwd_w, tele.swr, tele.rfl_w);
-                        TxMeters { fwd_w, swr, alc, po: tele.po, rfl_w }
+                        TxMeters {
+                            fwd_w,
+                            swr,
+                            alc,
+                            po: tele.po,
+                            rfl_w,
+                            fwd_detector: detector_readings.map(|(fwd, _)| fwd),
+                            rev_detector: detector_readings.map(|(_, rev)| rev),
+                        }
                     }),
                     stereo: false,
                     tone: None,
