@@ -333,10 +333,10 @@ mod power_meter_calibration_tests {
         PowerMeterCalibration {
             full_scale_w: 100.0,
             points: vec![
-                PowerCalibrationPoint { reading: 100, power_w: 0.0 },
-                PowerCalibrationPoint { reading: 200, power_w: 0.2 },
-                PowerCalibrationPoint { reading: 600, power_w: 10.0 },
-                PowerCalibrationPoint { reading: 1000, power_w: 100.0 },
+                PowerCalibrationPoint { reading: 100.0, power_w: 0.0 },
+                PowerCalibrationPoint { reading: 200.0, power_w: 0.2 },
+                PowerCalibrationPoint { reading: 600.0, power_w: 10.0 },
+                PowerCalibrationPoint { reading: 1000.0, power_w: 100.0 },
             ],
         }
     }
@@ -348,22 +348,22 @@ mod power_meter_calibration_tests {
         assert!(calibration.points.is_empty());
         assert!(!calibration.is_configured());
         assert!(calibration.validate().is_ok());
-        assert_eq!(calibration.power_w_at(500), None);
+        assert_eq!(calibration.power_w_at(500.0), None);
     }
 
     #[test]
     fn interpolates_recorded_curve_including_detector_knee() {
         let calibration = curve();
         assert!(calibration.validate().is_ok());
-        assert_eq!(calibration.power_w_at(50), Some(0.0));
-        assert_eq!(calibration.power_w_at(100), Some(0.0));
-        assert_eq!(calibration.power_w_at(150), Some(0.1));
-        assert_eq!(calibration.power_w_at(200), Some(0.2));
-        assert!((calibration.power_w_at(400).unwrap() - 5.1).abs() < 1e-5);
-        assert_eq!(calibration.power_w_at(600), Some(10.0));
-        assert_eq!(calibration.power_w_at(800), Some(55.0));
-        assert_eq!(calibration.power_w_at(1000), Some(100.0));
-        assert_eq!(calibration.power_w_at(1001), None);
+        assert_eq!(calibration.power_w_at(50.0), Some(0.0));
+        assert_eq!(calibration.power_w_at(100.0), Some(0.0));
+        assert_eq!(calibration.power_w_at(150.0), Some(0.1));
+        assert_eq!(calibration.power_w_at(200.0), Some(0.2));
+        assert!((calibration.power_w_at(400.0).unwrap() - 5.1).abs() < 1e-5);
+        assert_eq!(calibration.power_w_at(600.0), Some(10.0));
+        assert_eq!(calibration.power_w_at(800.0), Some(55.0));
+        assert_eq!(calibration.power_w_at(1000.0), Some(100.0));
+        assert_eq!(calibration.power_w_at(1001.0), None);
     }
 
     #[test]
@@ -379,7 +379,7 @@ mod power_meter_calibration_tests {
         let mut calibration = curve();
         calibration.points.truncate(1);
         assert!(calibration.validate().is_err());
-        assert_eq!(calibration.power_w_at(100), None);
+        assert_eq!(calibration.power_w_at(100.0), None);
     }
 
     #[test]
