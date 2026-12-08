@@ -793,7 +793,9 @@ pub(in crate::app) fn settings_hpsdr_tab(
         return;
     };
     let wizard_id = ui.make_persistent_id("hpsdr-power-calibration-wizard");
-    let mut wizard = ui.ctx().data(|data| data.get_temp::<HpsdrPowerCalibrationWizard>(wizard_id))
+    let mut wizard = ui
+        .ctx()
+        .data(|data| data.get_temp::<HpsdrPowerCalibrationWizard>(wizard_id))
         .unwrap_or_default();
     if wizard.full_scale_w == 0.0 {
         wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
@@ -1100,8 +1102,15 @@ pub(in crate::app) fn settings_hpsdr_tab(
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.label(RichText::new("Transmit power calibration").size(14.0).strong().color(crate::theme::CYAN()));
-    ui.label(RichText::new("The calibration is made from forward detector readings and measured RF output power.").weak());
+    ui.label(
+        RichText::new("Transmit power calibration").size(14.0).strong().color(crate::theme::CYAN()),
+    );
+    ui.label(
+        RichText::new(
+            "The calibration is made from forward detector readings and measured RF output power.",
+        )
+        .weak(),
+    );
     ui.add_space(3.0);
     if !wizard.active {
         ui.horizontal(|ui| {
@@ -1125,16 +1134,19 @@ pub(in crate::app) fn settings_hpsdr_tab(
             }
         });
         if !cfg.hpsdr.power_meter.points.is_empty() {
-            egui::Grid::new("hpsdr-power-calibration-existing").num_columns(2).striped(true).show(ui, |ui| {
-                ui.label(RichText::new("FWD detector").weak());
-                ui.label(RichText::new("Power (W)").weak());
-                ui.end_row();
-                for point in &cfg.hpsdr.power_meter.points {
-                    ui.monospace(format!("{:.0}", point.reading));
-                    ui.monospace(format!("{:.3}", point.power_w));
+            egui::Grid::new("hpsdr-power-calibration-existing").num_columns(2).striped(true).show(
+                ui,
+                |ui| {
+                    ui.label(RichText::new("FWD detector").weak());
+                    ui.label(RichText::new("Power (W)").weak());
                     ui.end_row();
-                }
-            });
+                    for point in &cfg.hpsdr.power_meter.points {
+                        ui.monospace(format!("{:.0}", point.reading));
+                        ui.monospace(format!("{:.3}", point.power_w));
+                        ui.end_row();
+                    }
+                },
+            );
         }
     } else {
         ui.label("Use the CW key and keep the transmitter keyed while taking readings. First record the detector baseline with zero RF output; then increase TX Power for each measured point.");
@@ -1159,15 +1171,22 @@ pub(in crate::app) fn settings_hpsdr_tab(
             ComboBox::from_id_salt("hpsdr-power-cal-units")
                 .selected_text(if wizard.use_dbm { "dBm (50 Ω)" } else { "Watts" })
                 .show_styled(ui, |ui| {
-                    if ui.selectable_label(wizard.use_dbm, "dBm (50 Ω)").clicked() { wizard.use_dbm = true; }
-                    if ui.selectable_label(!wizard.use_dbm, "Watts").clicked() { wizard.use_dbm = false; }
+                    if ui.selectable_label(wizard.use_dbm, "dBm (50 Ω)").clicked() {
+                        wizard.use_dbm = true;
+                    }
+                    if ui.selectable_label(!wizard.use_dbm, "Watts").clicked() {
+                        wizard.use_dbm = false;
+                    }
                 });
             ui.label("Full scale");
             ComboBox::from_id_salt("hpsdr-power-cal-fullscale")
                 .selected_text(format!("{:.0} W", wizard.full_scale_w))
                 .show_styled(ui, |ui| {
                     for scale in sdroxide_types::POWER_METER_FULL_SCALES_W {
-                        if ui.selectable_label(wizard.full_scale_w == scale, format!("{scale:.0} W")).clicked() {
+                        if ui
+                            .selectable_label(wizard.full_scale_w == scale, format!("{scale:.0} W"))
+                            .clicked()
+                        {
                             wizard.full_scale_w = scale;
                         }
                     }
@@ -1183,7 +1202,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                     (Ok(value), Some(reading)) if value.is_finite() => {
                         let power_w = if wizard.use_dbm { 10.0_f32.powf((value - 30.0) / 10.0) } else { value };
                         let previous = wizard.points.last().copied();
-                        if previous.map_or(true, |p| p.power_w != 0.0) {
+                        if wizard.points.first().map_or(true, |p| p.power_w != 0.0) {
                             wizard.status = "Record the zero-watt detector reference before recording measured power.".into();
                         } else if !power_w.is_finite() || power_w <= 0.0 {
                             wizard.status = "Enter a positive, finite measured power.".into();
@@ -1202,23 +1221,29 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 }
             }
         });
-        egui::Grid::new("hpsdr-power-calibration-staged").num_columns(2).striped(true).show(ui, |ui| {
-            ui.label(RichText::new("FWD detector").weak());
-            ui.label(RichText::new("Power (W)").weak());
-            ui.end_row();
-            for point in &wizard.points {
-                ui.monospace(format!("{:.0}", point.reading));
-                ui.monospace(format!("{:.4}", point.power_w));
+        egui::Grid::new("hpsdr-power-calibration-staged").num_columns(2).striped(true).show(
+            ui,
+            |ui| {
+                ui.label(RichText::new("FWD detector").weak());
+                ui.label(RichText::new("Power (W)").weak());
                 ui.end_row();
-            }
-        });
+                for point in &wizard.points {
+                    ui.monospace(format!("{:.0}", point.reading));
+                    ui.monospace(format!("{:.4}", point.power_w));
+                    ui.end_row();
+                }
+            },
+        );
         ui.horizontal(|ui| {
             if ui.button("Cancel").clicked() {
                 wizard.active = false;
                 wizard.points.clear();
                 wizard.status.clear();
             }
-            let calibration = sdroxide_types::PowerMeterCalibration { full_scale_w: wizard.full_scale_w, points: wizard.points.clone() };
+            let calibration = sdroxide_types::PowerMeterCalibration {
+                full_scale_w: wizard.full_scale_w,
+                points: wizard.points.clone(),
+            };
             let valid = wizard.points.len() >= 3 && calibration.validate().is_ok();
             if ui.add_enabled(valid, egui::Button::new("Write Table")).clicked() {
                 cfg.hpsdr.power_meter = calibration;
@@ -1228,7 +1253,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
             }
         });
         if !wizard.status.is_empty() {
-            ui.label(RichText::new(&wizard.status).weak().wrap());
+            ui.add(egui::Label::new(RichText::new(&wizard.status).weak()).wrap());
         }
     }
     ui.ctx().data_mut(|data| data.insert_temp(wizard_id, wizard));
