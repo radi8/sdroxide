@@ -34,9 +34,11 @@ pub struct PowerCalibrationPoint {
 /// A reusable detector-to-watts calibration curve and its display full scale.
 ///
 /// An empty `points` vector means that no calibrated power meter is configured.
-/// A populated curve must start at zero watts and increase monotonically in
-/// both reading and power. Readings above the last recorded point are out of
-/// range: the curve is never extrapolated.
+/// A populated curve must start at zero watts. Detector readings must increase
+/// strictly, while corresponding power values must be non-decreasing: equal
+/// adjacent wattage values are permitted, but decreasing values are rejected.
+/// Readings above the last recorded point are out of range: the curve is never
+/// extrapolated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PowerMeterCalibration {
