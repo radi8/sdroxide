@@ -22,13 +22,13 @@ pub const POWER_METER_FULL_SCALES_W: [f32; 7] =
 
 /// One measured point in a power-detector calibration curve.
 ///
-/// `reading` is the raw integer supplied by the detector path (for example,
-/// the Hermes-Lite 2 forward/reverse ADC count). `power_w` is the independently
-/// measured RF power corresponding to that reading. Points are interpolated
-/// between; the detector itself need not be linear.
+/// `reading` is the detector input in a consistent unit for the whole curve:
+/// an ADC count, a voltage, or another detector reading. `power_w` is the
+/// independently measured RF power corresponding to it. Points are
+/// interpolated between; the detector itself need not be linear.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PowerCalibrationPoint {
-    pub reading: u32,
+    pub reading: f32,
     pub power_w: f32,
 }
 
@@ -75,6 +75,9 @@ impl PowerMeterCalibration {
         }
 
         for (index, point) in self.points.iter().enumerate() {
+            if !point.reading.is_finite() || point.reading < 0.0 {
+                return Err("calibration readings must be finite and non-negative");
+            }
             if !point.power_w.is_finite() || point.power_w < 0.0 {
                 return Err("calibration power must be finite and non-negative");
             }
@@ -99,7 +102,10 @@ impl PowerMeterCalibration {
     /// The first point anchors the detector's zero-power offset, so readings at
     /// or below it return zero. No extrapolation is performed above the final
     /// calibration point. Invalid or incomplete curves return `None`.
-    pub fn power_w_at(&self, reading: u32) -> Option<f32> {
+    pub fn power_w_at(&self, reading: f32) -> Option<f32> {
+        if !reading.is_finite() || reading < 0.0 {
+            return None;
+        }
         self.validate().ok()?;
         if self.points.len() < 2 {
             return None;
@@ -399,6 +405,10 @@ mod power_meter_calibration_tests {
         let mut repeated = curve();
         repeated.points[2].power_w = repeated.points[1].power_w;
         assert!(repeated.validate().is_err());
+
+        let mut non_finite_reading = curve();
+        non_finite_reading.points[2].reading = f32::NAN;
+        assert!(non_finite_reading.validate().is_err());
 
         let mut non_finite = curve();
         non_finite.points[2].power_w = f32::NAN;
