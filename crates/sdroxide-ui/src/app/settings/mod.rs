@@ -2490,7 +2490,7 @@ impl SdroxideApp {
                             detector_readings,
                             cmds,
                         )
-                    },
+                    }
                     Backend::Cat => settings_cat_tab(
                         ui,
                         &self.serial_ports,

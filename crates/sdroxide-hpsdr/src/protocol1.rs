@@ -424,7 +424,9 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
 
             tracing::debug!(
                 "HL2 ADC set 1: AIN5={:#06X}, FWD={:#06X}, FWD masked={}",
-                ain5, fwd, fwd & 0x0FFF
+                ain5,
+                fwd,
+                fwd & 0x0FFF
             );
 
             info.ain5 = Some(ain5 & 0x0FFF);
@@ -434,10 +436,7 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
         2 => {
             let rev = u16::from_be_bytes([cc[1], cc[2]]);
 
-            tracing::debug!(
-                "HL2 ADC set 2: REV={:#06X}, REV masked={}",
-                rev, rev & 0x0FFF
-            );
+            tracing::debug!("HL2 ADC set 2: REV={:#06X}, REV masked={}", rev, rev & 0x0FFF);
 
             info.rev_power_raw = Some(rev & 0x0FFF);
         }
@@ -907,7 +906,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
                             tracing::debug!(
                                 "HL2 FWD EMA: input={} filtered={:.1} stored={}",
-                                raw, next, next.round() as u16
+                                raw,
+                                next,
+                                next.round() as u16
                             );
                         }
 
@@ -920,7 +921,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             rev_power_raw.store(next.round() as u16, Ordering::Relaxed);
                             tracing::debug!(
                                 "HL2 REV EMA: input={} filtered={:.1} stored={}",
-                                raw, next, next.round() as u16
+                                raw,
+                                next,
+                                next.round() as u16
                             );
                         }
                     }

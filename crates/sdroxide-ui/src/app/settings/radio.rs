@@ -1006,7 +1006,9 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 ui.monospace(format!("REV {rev:.0}"));
             });
         } else {
-            ui.label(RichText::new(tr!("settings-radio-key-transmitter-to-obtain-readings")).weak());
+            ui.label(
+                RichText::new(tr!("settings-radio-key-transmitter-to-obtain-readings")).weak(),
+            );
         }
         ui.end_row();
 
