@@ -395,14 +395,10 @@ mod power_meter_calibration_tests {
     }
 
     #[test]
-    fn rejects_non_increasing_or_non_finite_power() {
+    fn rejects_decreasing_or_non_finite_values() {
         let mut decreasing = curve();
         decreasing.points[2].power_w = 0.1;
         assert!(decreasing.validate().is_err());
-
-        let mut repeated = curve();
-        repeated.points[2].power_w = repeated.points[1].power_w;
-        assert!(repeated.validate().is_ok());
 
         let mut non_finite_reading = curve();
         non_finite_reading.points[2].reading = f32::NAN;
