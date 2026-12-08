@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Band;
+use crate::meters::PowerMeterCalibration;
 use crate::limerfe::LimeRfeConfig;
 
 /// Which radio backend to drive.
@@ -1738,6 +1739,11 @@ pub struct HpsdrConfig {
     /// the receiver.
     #[serde(default = "HpsdrConfig::default_pa_enable")]
     pub pa_enable: bool,
+    /// Detector-to-watts calibration for the transmit power meter. Empty means
+    /// use the backend's native metering. The calibration type is shared so
+    /// other radio backends can adopt the same measured-power curve.
+    #[serde(default)]
+    pub power_meter: PowerMeterCalibration,
     /// Where an HL2IOBoard on the accessory bus takes its receive signal from.
     /// Only meaningful when such a board is fitted — it is found automatically —
     /// and only worth moving off the default by an operator who has wired the
@@ -1876,6 +1882,7 @@ impl Default for HpsdrConfig {
             filter_board: HpsdrFilterBoard::None,
             invert_spectrum: Self::default_invert_spectrum(),
             pa_enable: Self::default_pa_enable(),
+            power_meter: PowerMeterCalibration::default(),
             io_rx_input: HpsdrIoRxInput::Radio,
             ppm: 0.0,
             ddc: 0,
@@ -8284,6 +8291,14 @@ mod tests {
         let off: HpsdrConfig =
             serde_json::from_str(r#"{"invert_spectrum": false}"#).expect("parses");
         assert!(!off.invert_spectrum);
+    }
+
+    #[test]
+    fn older_hpsdr_config_gets_an_empty_power_meter_calibration() {
+        let cfg: HpsdrConfig =
+            serde_json::from_str(r#"{"sample_rate_hz": 384000.0}"#).expect("parses");
+        assert_eq!(cfg.power_meter, PowerMeterCalibration::default());
+        assert!(cfg.power_meter.points.is_empty());
     }
 
     /// A `radio.json` written before the overload loop existed loads with it off
