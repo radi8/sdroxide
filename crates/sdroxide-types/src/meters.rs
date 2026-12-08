@@ -34,11 +34,11 @@ pub struct PowerCalibrationPoint {
 /// A reusable detector-to-watts calibration curve and its display full scale.
 ///
 /// An empty `points` vector means that no calibrated power meter is configured.
-/// A populated curve must start at zero watts. Detector readings must increase
-/// strictly, while corresponding power values must be non-decreasing: equal
-/// adjacent wattage values are permitted, but decreasing values are rejected.
-/// Readings above the last recorded point are out of range: the curve is never
-/// extrapolated.
+/// A populated curve contains measured operating points, beginning at the
+/// lowest measured power. Detector readings must increase strictly, while
+/// corresponding power values must be non-decreasing: equal adjacent wattage
+/// values are permitted, but decreasing values are rejected. Readings outside
+/// the recorded range are out of range: the curve is never extrapolated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PowerMeterCalibration {
@@ -71,10 +71,6 @@ impl PowerMeterCalibration {
         if self.points.len() < 2 {
             return Err("at least two calibration points are required");
         }
-        if self.points[0].power_w != 0.0 {
-            return Err("the first calibration point must represent zero watts");
-        }
-
         for (index, point) in self.points.iter().enumerate() {
             if !point.reading.is_finite() || point.reading < 0.0 {
                 return Err("calibration readings must be finite and non-negative");
@@ -100,9 +96,9 @@ impl PowerMeterCalibration {
 
     /// Convert a detector reading to watts by linear interpolation.
     ///
-    /// The first point anchors the detector's zero-power offset, so readings at
-    /// or below it return zero. No extrapolation is performed above the final
-    /// calibration point. Invalid or incomplete curves return `None`.
+    /// Interpolate only within the recorded range. Values below the lowest
+    /// measured point and above the highest measured point are not extrapolated.
+    /// Invalid or incomplete curves return `None`.
     pub fn power_w_at(&self, reading: f32) -> Option<f32> {
         if !reading.is_finite() || reading < 0.0 {
             return None;
@@ -113,8 +109,11 @@ impl PowerMeterCalibration {
         }
 
         let first = self.points.first()?;
-        if reading <= first.reading {
-            return Some(0.0);
+        if reading < first.reading {
+            return None;
+        }
+        if reading == first.reading {
+            return Some(first.power_w);
         }
         let last = self.points.last()?;
         if reading > last.reading {
@@ -363,7 +362,7 @@ mod power_meter_calibration_tests {
     fn interpolates_recorded_curve_including_detector_knee() {
         let calibration = curve();
         assert!(calibration.validate().is_ok());
-        assert_eq!(calibration.power_w_at(50.0), Some(0.0));
+        assert_eq!(calibration.power_w_at(50.0), None);
         assert_eq!(calibration.power_w_at(100.0), Some(0.0));
         assert_eq!(calibration.power_w_at(150.0), Some(0.1));
         assert_eq!(calibration.power_w_at(200.0), Some(0.2));
@@ -391,10 +390,12 @@ mod power_meter_calibration_tests {
     }
 
     #[test]
-    fn rejects_curve_without_zero_power_anchor() {
+    fn accepts_a_nonzero_lowest_measured_power_point() {
         let mut calibration = curve();
-        calibration.points[0].power_w = 0.01;
-        assert!(calibration.validate().is_err());
+        calibration.points[0].power_w = 0.05;
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(99.0), None);
+        assert_eq!(calibration.power_w_at(100.0), Some(0.05));
     }
 
     #[test]
