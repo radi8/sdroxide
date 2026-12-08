@@ -7,6 +7,8 @@
 //! viewport-aware spectrum frames. TX arrives in M5.
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -469,6 +471,10 @@ const SCOPE_MAIN_STALE: Duration = Duration::from_secs(10);
 /// payload is a handful of floats, so the extra traffic is immaterial even over
 /// the remote-client WebSocket.
 const METER_INTERVAL: Duration = Duration::from_millis(33);
+
+/// Keep the HPSDR detector diagnostic log small while retaining a useful
+/// sample across ordinary key-downs (the meter itself runs at about 30 Hz).
+const HPSDR_POWER_DIAGNOSTIC_EVERY: u64 = 100;
 
 /// The longest the engine's thread will be held waiting for the external T/R
 /// switch's contacts before RF is let out.
@@ -3025,6 +3031,41 @@ fn chosen(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// Start a fresh, disposable CSV log when an HPSDR power calibration exists.
+/// The file lives in the system temporary directory and is truncated on each
+/// engine start, so an old diagnostic cannot be mistaken for a new test.
+fn open_hl2_power_diagnostic_log(
+    instance: u32,
+    calibration: &PowerMeterCalibration,
+) -> Option<BufWriter<File>> {
+    if calibration.points.is_empty() {
+        return None;
+    }
+
+    let path = std::env::temp_dir().join(format!(
+        "sdroxide-hl2-power-meter-{instance}.csv"
+    ));
+    let file = match File::create(&path) {
+        Ok(file) => file,
+        Err(error) => {
+            warn!(path = %path.display(), %error, "could not create HPSDR power diagnostic log");
+            return None;
+        }
+    };
+    let mut log = BufWriter::new(file);
+    if let Err(error) = writeln!(
+        log,
+        "unix_ms,sample,raw_fwd,raw_rev,calibrated_fwd_w,calibrated_rev_w,native_fwd_w,native_swr,native_rev_w,published_fwd_w,published_swr,published_rev_w,alc"
+    )
+    .and_then(|_| log.flush())
+    {
+        warn!(path = %path.display(), %error, "could not initialise HPSDR power diagnostic log");
+        return None;
+    }
+    info!(path = %path.display(), "HPSDR power diagnostic log started");
+    Some(log)
+}
+
 struct Engine {
     source: Box<dyn IqSource>,
     caps: DeviceCaps,
@@ -3033,6 +3074,10 @@ struct Engine {
     /// The HPSDR detector-to-watts calibration, applied to forward and reverse
     /// detector readings independently while transmitting.
     power_meter: PowerMeterCalibration,
+    /// Disposable TX diagnostic log, enabled only when a detector calibration
+    /// table is configured. Rows are written sparsely on the meter tick.
+    hl2_power_log: Option<BufWriter<File>>,
+    hl2_power_log_samples: u64,
     /// Where the centre has been, newest last, for a front end whose samples
     /// arrive later than the command that moved them
     /// ([`IqSource::stream_delay_s`]).
@@ -4996,6 +5041,11 @@ fn engine_thread(
         state,
         cfg,
         power_meter: radio_cfg.hpsdr.power_meter.clone(),
+        hl2_power_log: open_hl2_power_diagnostic_log(
+            engine_cfg.instance,
+            &radio_cfg.hpsdr.power_meter,
+        ),
+        hl2_power_log_samples: 0,
         analyzer,
         event_tx,
         main,
@@ -6050,6 +6100,42 @@ fn engine_thread(
                             tele.swr,
                             tele.rfl_w.or(calibrated_rfl),
                         );
+
+                        // Sample the raw inputs, both calibration lookups, the
+                        // backend telemetry, and the values actually published
+                        // to the UI. At 30 Hz, every 100th detector sample is
+                        // about one row every 3.3 seconds. Flush each row so a
+                        // short test can be inspected even if the process exits
+                        // unexpectedly.
+                        if let Some((raw_fwd, raw_rev)) = detector_readings {
+                            engine.hl2_power_log_samples =
+                                engine.hl2_power_log_samples.saturating_add(1);
+                            if engine.hl2_power_log_samples % HPSDR_POWER_DIAGNOSTIC_EVERY == 0 {
+                                let unix_ms = SystemTime::now()
+                                    .duration_since(SystemTime::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .unwrap_or(0);
+                                let write_failed = if let Some(log) = engine.hl2_power_log.as_mut() {
+                                    writeln!(
+                                        log,
+                                        "{unix_ms},{},{raw_fwd:.0},{raw_rev:.0},{calibrated_fwd:?},{calibrated_rfl:?},{:?},{:?},{:?},{fwd_w:?},{swr:?},{rfl_w:?},{alc:.4}",
+                                        engine.hl2_power_log_samples,
+                                        tele.fwd_w,
+                                        tele.swr,
+                                        tele.rfl_w,
+                                    )
+                                    .and_then(|_| log.flush())
+                                    .is_err()
+                                } else {
+                                    false
+                                };
+                                if write_failed {
+                                    engine.hl2_power_log = None;
+                                    warn!("HPSDR power diagnostic log write failed; logging disabled");
+                                }
+                            }
+                        }
+
                         TxMeters {
                             fwd_w,
                             swr,
