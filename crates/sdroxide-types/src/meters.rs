@@ -17,8 +17,7 @@ use serde::{Deserialize, Serialize};
 pub const OVERLOAD_FRACTION: f32 = 0.005;
 
 /// Standard full-scale ranges offered by the power-meter calibration UI.
-pub const POWER_METER_FULL_SCALES_W: [f32; 7] =
-    [10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+pub const POWER_METER_FULL_SCALES_W: [f32; 7] = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
 
 /// One measured point in a power-detector calibration curve.
 ///
@@ -89,8 +88,8 @@ impl PowerMeterCalibration {
                 if point.reading <= previous.reading {
                     return Err("calibration readings must be strictly increasing");
                 }
-                if point.power_w <= previous.power_w {
-                    return Err("calibration power must be strictly increasing");
+                if point.power_w < previous.power_w {
+                    return Err("calibration power must not decrease");
                 }
             }
         }
@@ -124,8 +123,8 @@ impl PowerMeterCalibration {
             let lower = pair[0];
             let upper = pair[1];
             if reading <= upper.reading {
-                let fraction = (reading - lower.reading) as f32
-                    / (upper.reading - lower.reading) as f32;
+                let fraction =
+                    (reading - lower.reading) as f32 / (upper.reading - lower.reading) as f32;
                 return Some(lower.power_w + fraction * (upper.power_w - lower.power_w));
             }
         }
@@ -324,7 +323,6 @@ impl Meters {
     }
 }
 
-
 #[cfg(test)]
 mod power_meter_calibration_tests {
     use super::*;
@@ -404,7 +402,7 @@ mod power_meter_calibration_tests {
 
         let mut repeated = curve();
         repeated.points[2].power_w = repeated.points[1].power_w;
-        assert!(repeated.validate().is_err());
+        assert!(repeated.validate().is_ok());
 
         let mut non_finite_reading = curve();
         non_finite_reading.points[2].reading = f32::NAN;
@@ -413,6 +411,14 @@ mod power_meter_calibration_tests {
         let mut non_finite = curve();
         non_finite.points[2].power_w = f32::NAN;
         assert!(non_finite.validate().is_err());
+    }
+
+    #[test]
+    fn allows_equal_adjacent_power_readings_from_a_rounded_reference_meter() {
+        let mut calibration = curve();
+        calibration.points[2].power_w = calibration.points[1].power_w;
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(400.0), Some(0.2));
     }
 
     #[test]
