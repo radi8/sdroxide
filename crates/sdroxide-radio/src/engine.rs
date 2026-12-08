@@ -45,7 +45,7 @@ use sdroxide_types::{
     MemoryChannel, MemoryFolder, Meters, Mode, NrEngine, NrLevel, PlaybackCommand, RadioEvent,
     RadioState, RecordingFile, RecordingListing, RepeaterState, RigctldConfig, RxId, RxState,
     ScanKind, ScanResume, SpectrumConfig, SpectrumFrame, TX_VOICE_TEST_MAX_S, TciServerConfig,
-    TxMeters, TxVoiceLive, TxVoiceState, TxVoiceTest, Vfo,
+    PowerMeterCalibration, TxMeters, TxVoiceLive, TxVoiceState, TxVoiceTest, Vfo,
 };
 use sdroxide_vdl2::{Vdl2Action, Vdl2Controller};
 use sdroxide_wxsat::WxsatLane;
@@ -3030,6 +3030,9 @@ struct Engine {
     caps: DeviceCaps,
     state: RadioState,
     cfg: SpectrumConfig,
+    /// The HPSDR detector-to-watts calibration, applied to forward and reverse
+    /// detector readings independently while transmitting.
+    power_meter: PowerMeterCalibration,
     /// Where the centre has been, newest last, for a front end whose samples
     /// arrive later than the command that moved them
     /// ([`IqSource::stream_delay_s`]).
@@ -4992,6 +4995,7 @@ fn engine_thread(
         caps,
         state,
         cfg,
+        power_meter: radio_cfg.hpsdr.power_meter.clone(),
         analyzer,
         event_tx,
         main,
@@ -6032,8 +6036,20 @@ fn engine_thread(
                         // is the case this is for. The meter only: the SWR guard
                         // above still reads what the radio reports, and the
                         // amplifier trips on its own SWR by itself.
-                        let (fwd_w, swr, rfl_w) =
-                            engine.amp_tx_meter(tele.fwd_w, tele.swr, tele.rfl_w);
+                        // Apply the same measured detector curve independently
+                        // to forward and reverse counts. The detector baseline is
+                        // the zero-watt point; readings outside the calibrated
+                        // range deliberately remain unavailable. Native telemetry
+                        // takes precedence where a backend supplies it.
+                        let calibrated_fwd = detector_readings
+                            .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
+                        let calibrated_rfl = detector_readings
+                            .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
+                        let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
+                            tele.fwd_w.or(calibrated_fwd),
+                            tele.swr,
+                            tele.rfl_w.or(calibrated_rfl),
+                        );
                         TxMeters {
                             fwd_w,
                             swr,
@@ -11849,6 +11865,13 @@ impl Engine {
                 // the radio running the configuration on disk, and the trim
                 // is corrected on the next reload either way.
                 self.drive_trim = cfg.tx_drive_trim.clone();
+                // Calibration changes take effect immediately, like the other
+                // live radio settings. Reject an invalid curve rather than
+                // replacing a working calibration with unusable values.
+                match cfg.hpsdr.power_meter.validate() {
+                    Ok(()) => self.power_meter = cfg.hpsdr.power_meter.clone(),
+                    Err(error) => warn!("ignoring invalid HPSDR power calibration: {error}"),
+                }
                 // And the ceiling beside it, live rather than at the next
                 // reopen: the operator setting one is very likely doing it
                 // because the radio is making too much power *now*.
