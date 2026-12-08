@@ -1181,7 +1181,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                     (Ok(value), Some(reading)) if value.is_finite() => {
                         let power_w = if wizard.use_dbm { 10.0_f32.powf((value - 30.0) / 10.0) } else { value };
                         let previous = wizard.points.last().copied();
-                        if previous.is_none_or(|p| p.power_w != 0.0) {
+                        if previous.map_or(true, |p| p.power_w != 0.0) {
                             wizard.status = "Record the zero-watt detector reference before recording measured power.".into();
                         } else if !power_w.is_finite() || power_w <= 0.0 {
                             wizard.status = "Enter a positive, finite measured power.".into();
