@@ -86,8 +86,8 @@ impl PowerMeterCalibration {
                 if point.reading <= previous.reading {
                     return Err("calibration readings must be strictly increasing");
                 }
-                if point.power_w < previous.power_w {
-                    return Err("calibration power must not decrease");
+                if point.power_w <= previous.power_w {
+                    return Err("calibration power must be strictly increasing");
                 }
             }
         }
@@ -391,10 +391,14 @@ mod power_meter_calibration_tests {
     }
 
     #[test]
-    fn rejects_decreasing_or_non_finite_power() {
+    fn rejects_non_increasing_or_non_finite_power() {
         let mut decreasing = curve();
         decreasing.points[2].power_w = 0.1;
         assert!(decreasing.validate().is_err());
+
+        let mut repeated = curve();
+        repeated.points[2].power_w = repeated.points[1].power_w;
+        assert!(repeated.validate().is_err());
 
         let mut non_finite = curve();
         non_finite.points[2].power_w = f32::NAN;
