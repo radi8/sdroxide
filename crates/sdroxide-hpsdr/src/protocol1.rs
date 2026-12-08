@@ -896,6 +896,23 @@ pub(crate) fn run(ctx: ThreadCtx) {
                     if hermes_lite && let Some(c) = info.ain5.and_then(hl2_temperature_c) {
                         temp_centi_c.store((c * 100.0) as i32, Ordering::Relaxed);
                     }
+                    // Record the values at the Protocol-1 boundary, before
+                    // either detector's EMA or the radio-console conversion.
+                    // The two detectors arrive in different status sets, so the
+                    // EP6 sequence and per-set presence flags matter when
+                    // comparing the channels.
+                    if hermes_lite && (info.fwd_power_raw.is_some() || info.rev_power_raw.is_some()) {
+                        tracing::debug!(
+                            target: "sdroxide_hpsdr::power_diagnostic",
+                            ep6_seq = info.seq,
+                            fwd_status_set_present = info.fwd_power_raw.is_some(),
+                            fwd_adc_raw = info.fwd_power_raw,
+                            rev_status_set_present = info.rev_power_raw.is_some(),
+                            rev_adc_raw = info.rev_power_raw,
+                            "HL2 Protocol-1 power detector input"
+                        );
+                    }
+
                     if hermes_lite {
                         if let Some(raw) = info.fwd_power_raw {
                             let next = match fwd_ema {
