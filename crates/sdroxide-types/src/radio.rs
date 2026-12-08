@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Band;
-use crate::meters::PowerMeterCalibration;
 use crate::limerfe::LimeRfeConfig;
+use crate::meters::PowerMeterCalibration;
 
 /// Which radio backend to drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
