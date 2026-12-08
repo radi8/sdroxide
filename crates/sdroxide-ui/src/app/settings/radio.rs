@@ -981,14 +981,14 @@ pub(in crate::app) fn settings_hpsdr_tab(
             });
         ui.end_row();
 
-        ui.label("Live power-detector ADC readings");
+        ui.label(tr!("settings-radio-live-power-detector-readings"));
         if let Some((fwd, rev)) = detector_readings {
             ui.horizontal(|ui| {
                 ui.monospace(format!("FWD {fwd:.0}"));
                 ui.monospace(format!("REV {rev:.0}"));
             });
         } else {
-            ui.label(RichText::new("Key the transmitter to obtain readings").weak());
+            ui.label(RichText::new(tr!("settings-radio-key-transmitter-to-obtain-readings")).weak());
         }
         ui.end_row();
 
