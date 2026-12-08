@@ -1454,19 +1454,25 @@ impl HpsdrRx {
         self.dev.tx_rate_hz
     }
 
-    /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
-    pub fn swr(&self) -> Option<f32> {
+    /// Latest Hermes-Lite 2 forward/reverse detector readings from Protocol 1.
+    /// These are raw ADC counts, not power values in watts.
+    pub fn power_detector_readings(&self) -> Option<(u16, u16)> {
         if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) {
             return None;
         }
 
         let fwd = self.dev.fwd_power_raw.load(Ordering::Relaxed);
         let rev = self.dev.rev_power_raw.load(Ordering::Relaxed);
-
         if fwd == POWER_UNKNOWN || rev == POWER_UNKNOWN {
             return None;
         }
 
+        Some((fwd, rev))
+    }
+
+    /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
+    pub fn swr(&self) -> Option<f32> {
+        let (fwd, rev) = self.power_detector_readings()?;
         hl2_swr_from_raw(fwd, rev)
     }
 
