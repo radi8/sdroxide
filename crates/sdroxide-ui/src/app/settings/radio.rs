@@ -772,6 +772,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
     radio_edit: &mut Option<sdroxide_types::RadioConfig>,
     discover: &mut bool,
     can_probe: bool,
+    detector_readings: Option<(f32, f32)>,
     cmds: &mut Vec<Command>,
 ) {
     use sdroxide_types::HpsdrConfig;
@@ -978,6 +979,17 @@ pub(in crate::app) fn settings_hpsdr_tab(
                     }
                 }
             });
+        ui.end_row();
+
+        ui.label("Live power-detector ADC readings");
+        if let Some((fwd, rev)) = detector_readings {
+            ui.horizontal(|ui| {
+                ui.monospace(format!("FWD {fwd:.0}"));
+                ui.monospace(format!("REV {rev:.0}"));
+            });
+        } else {
+            ui.label(RichText::new("Key the transmitter to obtain readings").weak());
+        }
         ui.end_row();
 
         ui.label(tr!("settings-radio-power-amplifier"));
