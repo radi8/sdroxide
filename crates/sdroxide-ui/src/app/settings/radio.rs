@@ -25,6 +25,25 @@ struct HpsdrPowerCalibrationWizard {
     status: String,
 }
 
+/// One sample captured from a known-SWR load at a measured RF output power.
+#[derive(Debug, Clone, Copy)]
+struct HpsdrSwrCalibrationSample {
+    reference_swr: f32,
+    power_w: f32,
+    forward: f32,
+    reverse: f32,
+}
+
+/// Temporary measurements for characterising the logarithmic SWR detector
+/// bridge. These are deliberately separate from the active SWR calibration.
+#[derive(Clone, Default)]
+struct HpsdrSwrCalibrationCapture {
+    reference_swr_entry: String,
+    power_entry: String,
+    samples: Vec<HpsdrSwrCalibrationSample>,
+    status: String,
+}
+
 /// Why a discovery or test control is greyed out.
 ///
 /// One wording rather than a dozen: every one of these buttons asks a question
@@ -797,6 +816,11 @@ pub(in crate::app) fn settings_hpsdr_tab(
         .ctx()
         .data(|data| data.get_temp::<HpsdrPowerCalibrationWizard>(wizard_id))
         .unwrap_or_default();
+    let swr_capture_id = ui.make_persistent_id("hpsdr-swr-calibration-capture");
+    let mut swr_capture = ui
+        .ctx()
+        .data(|data| data.get_temp::<HpsdrSwrCalibrationCapture>(swr_capture_id))
+        .unwrap_or_default();
     if wizard.full_scale_w == 0.0 {
         wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
     }
@@ -1111,6 +1135,15 @@ pub(in crate::app) fn settings_hpsdr_tab(
         )
         .weak(),
     );
+    ui.horizontal(|ui| {
+        ui.label("Reference load SWR");
+        ui.add(
+            egui::TextEdit::singleline(&mut swr_capture.reference_swr_entry)
+                .desired_width(72.0)
+                .hint_text("e.g. 1.00"),
+        );
+        ui.label(RichText::new("(1.0 to 10.0:1)").weak());
+    });
     ui.checkbox(
         &mut cfg.hpsdr.logarithmic_swr,
         "Use logarithmic detectors for SWR",
@@ -1118,6 +1151,112 @@ pub(in crate::app) fn settings_hpsdr_tab(
     .on_hover_text(
         "Enable when using an external bridge with logarithmic forward and reverse power detectors, such as AD8307-based detectors. Leave disabled when using a conventional linear detector bridge.",
     );
+    ui.add_space(3.0);
+    ui.label(RichText::new("SWR detector data gathering").strong());
+    ui.label(
+        RichText::new(
+            "For each test point, enter the independently measured RF power, then record the live forward and reverse detector readings. You can change the reference SWR between loads.",
+        )
+        .weak(),
+    );
+    ui.horizontal(|ui| {
+        ui.label("Measured RF power");
+        ui.add(
+            egui::TextEdit::singleline(&mut swr_capture.power_entry)
+                .desired_width(72.0)
+                .hint_text("watts"),
+        );
+        let readings = detector_readings;
+        let can_record = readings.is_some();
+        if ui
+            .add_enabled(can_record, egui::Button::new("Record sample"))
+            .clicked()
+        {
+            let reference_swr = swr_capture.reference_swr_entry.trim().parse::<f32>();
+            let power_w = swr_capture.power_entry.trim().parse::<f32>();
+            match (reference_swr, power_w, readings) {
+                (Ok(swr), Ok(power), Some((forward, reverse)))
+                    if swr.is_finite()
+                        && (1.0..=10.0).contains(&swr)
+                        && power.is_finite()
+                        && power > 0.0 =>
+                {
+                    swr_capture.samples.push(HpsdrSwrCalibrationSample {
+                        reference_swr: swr,
+                        power_w: power,
+                        forward,
+                        reverse,
+                    });
+                    swr_capture.status = format!(
+                        "Recorded sample {}: {:.2}:1 at {:.2} W.",
+                        swr_capture.samples.len(),
+                        swr,
+                        power
+                    );
+                    swr_capture.power_entry.clear();
+                }
+                (Err(_), _, _) => {
+                    swr_capture.status = "Enter the known load SWR (1.0 to 10.0).".into();
+                }
+                (_, Err(_), _) => {
+                    swr_capture.status = "Enter the measured RF power in watts.".into();
+                }
+                (Ok(swr), _, _) if !swr.is_finite() || !(1.0..=10.0).contains(&swr) => {
+                    swr_capture.status = "Reference SWR must be between 1.0:1 and 10.0:1.".into();
+                }
+                (_, Ok(power), _) if !power.is_finite() || power <= 0.0 => {
+                    swr_capture.status = "Measured RF power must be greater than zero.".into();
+                }
+                _ => {
+                    swr_capture.status = "Detector readings are unavailable; key the transmitter and try again.".into();
+                }
+            }
+        }
+    });
+    if !swr_capture.samples.is_empty() {
+        egui::Grid::new("hpsdr-swr-calibration-samples")
+            .num_columns(5)
+            .striped(true)
+            .show(ui, |ui| {
+                for heading in ["Reference SWR", "RF power (W)", "FWD ADC", "REV ADC", "FWD − REV"] {
+                    ui.label(RichText::new(heading).weak());
+                }
+                ui.end_row();
+                for sample in &swr_capture.samples {
+                    ui.monospace(format!("{:.2}:1", sample.reference_swr));
+                    ui.monospace(format!("{:.2}", sample.power_w));
+                    ui.monospace(format!("{:.0}", sample.forward));
+                    ui.monospace(format!("{:.0}", sample.reverse));
+                    ui.monospace(format!("{:.0}", sample.forward - sample.reverse));
+                    ui.end_row();
+                }
+            });
+        ui.horizontal(|ui| {
+            if ui.button("Copy CSV").clicked() {
+                let mut csv = String::from("reference_swr,power_w,forward_adc,reverse_adc,difference_adc\\n");
+                for sample in &swr_capture.samples {
+                    csv.push_str(&format!(
+                        "{:.3},{:.4},{:.0},{:.0},{:.0}\\n",
+                        sample.reference_swr,
+                        sample.power_w,
+                        sample.forward,
+                        sample.reverse,
+                        sample.forward - sample.reverse
+                    ));
+                }
+                ui.ctx().copy_text(csv);
+                swr_capture.status = "CSV copied to clipboard.".into();
+            }
+            if ui.button("Clear samples").clicked() {
+                swr_capture.samples.clear();
+                swr_capture.status = "Captured samples cleared.".into();
+            }
+            ui.label(RichText::new(format!("{} samples", swr_capture.samples.len())).weak());
+        });
+    }
+    if !swr_capture.status.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&swr_capture.status).weak()).wrap());
+    }
     ui.add_space(3.0);
     if !wizard.active {
         ui.horizontal(|ui| {
@@ -1264,6 +1403,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
         }
     }
     ui.ctx().data_mut(|data| data.insert_temp(wizard_id, wizard));
+    ui.ctx().data_mut(|data| data.insert_temp(swr_capture_id, swr_capture));
 
     hpsdr_oc_table(ui, cfg);
     ui.add_space(6.0);
