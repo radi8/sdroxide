@@ -597,7 +597,7 @@ const RDS_RETUNE_HZ: f64 = 50_000.0;
 
 /// Keep the transmit meter visible briefly after unkeying, so the last
 /// reading remains available while the operator releases the PTT or key.
-const TX_DISPLAY_HOLD: Duration = Duration::from_millis(1_500);
+const TX_DISPLAY_HOLD: Duration = Duration::from_millis(750);
 
 pub struct EngineHandles {
     pub cmd_tx: Sender<Command>,
