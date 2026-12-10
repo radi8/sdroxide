@@ -1434,6 +1434,25 @@ fn hl2_swr_from_raw(fwd: u16, rev: u16) -> Option<f32> {
     Some(((1.0 + gamma) / (1.0 - gamma)).min(HL2_SWR_MAX))
 }
 
+/// Calculate SWR from the difference between logarithmic forward and reverse
+/// detector readings. Empirical references: D=1871 counts at 1.02:1 and
+/// D=551 counts at 1.64:1. Return loss fit: RL(dB) = 0.72 + D / 47.53.
+fn hl2_swr_from_log_detector(fwd: u16, rev: u16) -> Option<f32> {
+    if fwd <= 6 {
+        return None;
+    }
+    let difference = fwd as f32 - rev as f32;
+    if difference <= 0.0 {
+        return Some(HL2_SWR_MAX);
+    }
+    let return_loss_db = 0.72 + difference / 47.53;
+    let gamma = 10.0_f32.powf(-return_loss_db / 20.0);
+    if gamma >= 1.0 {
+        return Some(HL2_SWR_MAX);
+    }
+    Some(((1.0 + gamma) / (1.0 - gamma)).min(HL2_SWR_MAX))
+}
+
 impl HpsdrRx {
     /// Which DDC this stream is (0-based, as the wire counts them).
     pub fn ddc(&self) -> u8 {
@@ -1474,6 +1493,13 @@ impl HpsdrRx {
     pub fn swr(&self) -> Option<f32> {
         let (fwd, rev) = self.power_detector_readings()?;
         hl2_swr_from_raw(fwd, rev)
+    }
+
+    /// SWR for an external logarithmic-detector bridge, calibrated from the
+    /// differential ADC count. Native bridge callers continue to use swr().
+    pub fn swr_log_detector(&self) -> Option<f32> {
+        let (fwd, rev) = self.power_detector_readings()?;
+        hl2_swr_from_log_detector(fwd, rev)
     }
 
     pub fn board(&self) -> &str {
@@ -2139,7 +2165,7 @@ mod tests {
 
 #[cfg(test)]
 mod hl2_swr_regression_tests {
-    use super::{HL2_SWR_MAX, hl2_swr_from_raw};
+    use super::{HL2_SWR_MAX, hl2_swr_from_log_detector, hl2_swr_from_raw};
 
     #[test]
     fn known_hl2_reading_is_about_1_30_to_1() {
@@ -2169,6 +2195,32 @@ mod hl2_swr_regression_tests {
             last = swr;
         }
         assert_eq!(last, HL2_SWR_MAX);
+    }
+
+    #[test]
+    fn logarithmic_detector_calibration_matches_measured_references() {
+        let matched = hl2_swr_from_log_detector(2813, 942).expect("driven");
+        let mismatched = hl2_swr_from_log_detector(2564, 2013).expect("driven");
+        assert!((matched - 1.02).abs() < 0.03, "matched-load SWR was {matched}");
+        assert!((mismatched - 1.64).abs() < 0.03, "parallel-load SWR was {mismatched}");
+    }
+
+    #[test]
+    fn logarithmic_detector_swr_rises_as_forward_reverse_difference_falls() {
+        let mut last = 1.0_f32;
+        for difference in (1..=2000).rev().step_by(10) {
+            let swr = hl2_swr_from_log_detector(3000, 3000 - difference).expect("driven");
+            assert!(swr >= last, "difference {difference}: {swr} fell below {last}");
+            last = swr;
+        }
+        assert_eq!(hl2_swr_from_log_detector(1000, 1000), Some(HL2_SWR_MAX));
+        assert_eq!(hl2_swr_from_log_detector(1000, 1001), Some(HL2_SWR_MAX));
+    }
+
+    #[test]
+    fn logarithmic_detector_no_forward_drive_has_no_meaningful_swr() {
+        assert_eq!(hl2_swr_from_log_detector(0, 0), None);
+        assert_eq!(hl2_swr_from_log_detector(6, 0), None);
     }
 
     #[test]
