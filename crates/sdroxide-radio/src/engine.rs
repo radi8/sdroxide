@@ -6190,6 +6190,9 @@ fn engine_thread(
                     voice: engine.tx_voice.take_meters(),
                 })
             } else {
+                // Drain any detector peak accumulated during receive so a
+                // later key-down starts with a fresh interval.
+                let _ = engine.source.power_detector_peak_reading();
                 // Do not carry a previous over's power filter state into the
                 // next transmission. TX display hold is a separate later stage.
                 engine.tx_power_held = None;
