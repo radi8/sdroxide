@@ -1233,10 +1233,10 @@ pub(in crate::app) fn settings_hpsdr_tab(
             });
         ui.horizontal(|ui| {
             if ui.button("Copy CSV").clicked() {
-                let mut csv = String::from("reference_swr,power_w,forward_adc,reverse_adc,difference_adc\\n");
+                let mut csv = String::from("reference_swr,power_w,forward_adc,reverse_adc,difference_adc\n");
                 for sample in &swr_capture.samples {
                     csv.push_str(&format!(
-                        "{:.3},{:.4},{:.0},{:.0},{:.0}\\n",
+                        "{:.3},{:.4},{:.0},{:.0},{:.0}\n",
                         sample.reference_swr,
                         sample.power_w,
                         sample.forward,
