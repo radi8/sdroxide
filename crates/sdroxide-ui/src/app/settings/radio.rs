@@ -1111,6 +1111,13 @@ pub(in crate::app) fn settings_hpsdr_tab(
         )
         .weak(),
     );
+    ui.checkbox(
+        &mut cfg.hpsdr.logarithmic_swr,
+        "Use logarithmic detectors for SWR",
+    )
+    .on_hover_text(
+        "Enable for an external AD8307-style logarithmic forward/reverse detector bridge. Leave off for the HL2 native linear bridge.",
+    );
     ui.add_space(3.0);
     if !wizard.active {
         ui.horizontal(|ui| {
