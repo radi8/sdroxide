@@ -2212,7 +2212,7 @@ mod calibrated_power_reading_tests {
         let meters = meters(120.0, Some(1.2));
         let r = reading(Some(&meters), Some(100.0));
 
-        assert_eq!(r.scale.kind, ScaleKind::Power);
+        assert!(matches!(r.scale.kind, ScaleKind::Power));
         assert_eq!(r.frac, 1.0);
         assert_eq!(r.chip, "120.0 W OVR");
         assert_eq!(r.right, "SWR 1.2");
