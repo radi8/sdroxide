@@ -1963,12 +1963,6 @@ impl SdroxideApp {
         format!("{hz:.6} MHz", hz = hz / 1e6)
     }
 
-    /// The S/N face's reading: the S/N guide's cells over the receive
-    /// passband (dial + RIT + filter edges, the cursor on the panadapter):
-    /// the mean over its width, the maximum at its middle. `None` while the guide has no
-    /// mean — then the face is left out of the click cycle.
-    // Why: HDZ 2026-11-09: "wenn wir S/N haben, da ein eigenes Instrument
-    //      haben, die werden ja mit Linksklick durchgeschaltet".
     /// The selected full scale for the calibrated HPSDR forward-power meter.
     /// Empty or invalid calibration deliberately leaves the backend's native
     /// TX meter unchanged.
@@ -1982,6 +1976,12 @@ impl SdroxideApp {
             .then_some(calibration.full_scale_w)
     }
 
+    /// The S/N face's reading: the S/N guide's cells over the receive
+    /// passband (dial + RIT + filter edges, the cursor on the panadapter):
+    /// the mean over its width, the maximum at its middle. `None` while the guide has no
+    /// mean — then the face is left out of the click cycle.
+    // Why: HDZ 2026-11-09: "wenn wir S/N haben, da ein eigenes Instrument
+    //      haben, die werden ja mit Linksklick durchgeschaltet".
     fn smeter_snr(&self) -> Option<smeter::SnrReading> {
         let g = self.snr_last.as_deref()?;
         let hz = self.state.rx_freq_hz();
