@@ -1434,9 +1434,18 @@ fn hl2_swr_from_raw(fwd: u16, rev: u16) -> Option<f32> {
     Some(((1.0 + gamma) / (1.0 - gamma)).min(HL2_SWR_MAX))
 }
 
+/// Log-detector SWR calibration from two measured load references:
+/// D=1869.75 counts at 1.02:1 (matched 50-ohm load), and D=591 counts at
+/// 2.0:1 (two 50-ohm loads in parallel). A straight-line fit in return loss is
+/// RL(dB) = -4.5741 + D / 41.8658. The third load data set is deliberately not
+/// used because its actual impedance was not confirmed.
+const HL2_LOG_SWR_RL_OFFSET_DB: f32 = -4.5741;
+const HL2_LOG_SWR_COUNTS_PER_DB: f32 = 41.8658;
+
 /// Calculate SWR from the difference between logarithmic forward and reverse
-/// detector readings. Empirical references: D=1871 counts at 1.02:1 and
-/// D=551 counts at 1.64:1. Return loss fit: RL(dB) = 0.72 + D / 47.53.
+/// detector readings. The native linear-bridge calculation is separate and
+/// unchanged. This empirical two-point fit is provisional and is best supported
+/// between the measured 1.02:1 and 2.0:1 references.
 fn hl2_swr_from_log_detector(fwd: u16, rev: u16) -> Option<f32> {
     if fwd <= 6 {
         return None;
@@ -1445,7 +1454,8 @@ fn hl2_swr_from_log_detector(fwd: u16, rev: u16) -> Option<f32> {
     if difference <= 0.0 {
         return Some(HL2_SWR_MAX);
     }
-    let return_loss_db = 0.72 + difference / 47.53;
+    let return_loss_db =
+        HL2_LOG_SWR_RL_OFFSET_DB + difference / HL2_LOG_SWR_COUNTS_PER_DB;
     let gamma = 10.0_f32.powf(-return_loss_db / 20.0);
     if gamma >= 1.0 {
         return Some(HL2_SWR_MAX);
@@ -2198,11 +2208,15 @@ mod hl2_swr_regression_tests {
     }
 
     #[test]
-    fn logarithmic_detector_calibration_matches_measured_references() {
-        let matched = hl2_swr_from_log_detector(2813, 942).expect("driven");
-        let mismatched = hl2_swr_from_log_detector(2564, 2013).expect("driven");
-        assert!((matched - 1.02).abs() < 0.03, "matched-load SWR was {matched}");
-        assert!((mismatched - 1.64).abs() < 0.03, "parallel-load SWR was {mismatched}");
+    fn logarithmic_detector_calibration_matches_the_two_reference_loads() {
+        // Mean differential counts from the 50-ohm and parallel-25-ohm tests.
+        let matched = hl2_swr_from_log_detector(2813, 943).expect("driven");
+        let parallel_25_ohm = hl2_swr_from_log_detector(2564, 1973).expect("driven");
+        assert!((matched - 1.02).abs() < 0.02, "matched-load SWR was {matched}");
+        assert!(
+            (parallel_25_ohm - 2.0).abs() < 0.02,
+            "parallel-25-ohm-load SWR was {parallel_25_ohm}"
+        );
     }
 
     #[test]
