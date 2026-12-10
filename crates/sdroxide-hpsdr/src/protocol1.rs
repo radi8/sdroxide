@@ -906,6 +906,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             };
                             fwd_ema = Some(next);
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
+                            ctx.fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed);
                             tracing::debug!(
                                 "HL2 FWD EMA: input={} filtered={:.1} stored={}",
                                 raw,
