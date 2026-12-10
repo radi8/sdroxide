@@ -1578,10 +1578,14 @@ fn show_bar(
         // hold belongs to the SWR reading (`r.frac` is the needle's own value,
         // and `peak` was computed from it); the PO bar is read live and a
         // held peak on it would just be the loudest syllable of the over.
-        let lower = match (tx.po, tx.swr) {
-            (Some(po), _) => Some(("PO", po_scale(), po.clamp(0.0, 1.0), None)),
-            (None, Some(_)) => Some(("SWR", swr_scale(), r.frac, peak)),
-            (None, None) => None,
+        let lower = if r.scale.kind == ScaleKind::Power {
+            Some(("PWR", r.scale, r.frac, None))
+        } else {
+            match (tx.po, tx.swr) {
+                (Some(po), _) => Some(("PO", po_scale(), po.clamp(0.0, 1.0), None)),
+                (None, Some(_)) => Some(("SWR", swr_scale(), r.frac, peak)),
+                (None, None) => None,
+            }
         };
         let (drive_rect, lower_rect) = match lower {
             Some(_) => (row(20.0, 33.0), Some(row(36.0, 49.0))),
