@@ -419,30 +419,15 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
         }
         // Set 1: C1/C2 are AIN5 (temperature), C3/C4 are forward power.
         1 => {
-            let ain5 = u16::from_be_bytes([cc[1], cc[2]]);
-            let fwd = u16::from_be_bytes([cc[3], cc[4]]);
-
-            tracing::debug!(
-                "HL2 ADC set 1: AIN5={:#06X}, FWD={:#06X}, FWD masked={}",
-                ain5,
-                fwd,
-                fwd & 0x0FFF
-            );
-
-            info.ain5 = Some(ain5 & 0x0FFF);
-            info.fwd_power_raw = Some(fwd & 0x0FFF);
+            info.ain5 = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF);
+            info.fwd_power_raw = Some(u16::from_be_bytes([cc[3], cc[4]]) & 0x0FFF);
         }
         // Set 2: C1/C2 are reverse power on Hermes-Lite 2.
-        2 => {
-            let rev = u16::from_be_bytes([cc[1], cc[2]]);
-
-            tracing::debug!("HL2 ADC set 2: REV={:#06X}, REV masked={}", rev, rev & 0x0FFF);
-
-            info.rev_power_raw = Some(rev & 0x0FFF);
-        }
+        2 => info.rev_power_raw = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF),
         _ => {}
     }
 }
+
 
 /// Turn a Hermes-Lite 2's AIN5 reading into degrees Celsius.
 ///
