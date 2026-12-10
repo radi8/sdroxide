@@ -5964,6 +5964,11 @@ fn engine_thread(
                 // then falls back to showing drive-side ALC).
                 let tele = engine.source.tx_telemetry().unwrap_or_default();
                 let detector_readings = engine.source.power_detector_readings();
+                // Consume the peak window every meter interval. The HPSDR
+                // network thread captures the highest forward detector count
+                // between these reads; draining before the TX/RX branch also
+                // prevents stale receive-time peaks carrying into a later over.
+                let detector_peak = engine.source.power_detector_peak_reading();
                 // The rig's own ALC where it reports one, our modulator's peak
                 // otherwise. They are different measurements and the rig's is
                 // the one that answers the operator's question: `alc_peak` is
@@ -6097,27 +6102,28 @@ fn engine_thread(
                         // takes precedence where a backend supplies it.
                         let calibrated_fwd = detector_readings
                             .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
+                        let calibrated_fwd_peak = detector_peak
+                            .and_then(|peak| engine.power_meter.power_w_at(peak));
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
                         let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
-                            tele.fwd_w.or(calibrated_fwd),
+                            tele.fwd_w.or(calibrated_fwd_peak).or(calibrated_fwd),
                             tele.swr,
                             tele.rfl_w.or(calibrated_rfl),
                         );
 
-                        // Apply the same fast-attack / slow-release ballistics
-                        // as the engine-measured S-meter, but to calibrated
-                        // watts after the detector curve. The Protocol-1 HL2
-                        // path already smooths raw detector counts at packet
-                        // rate; this second stage stabilises the 30 Hz power
-                        // publication without averaging logarithmic detector
-                        // counts as though they were watts. SWR and the safety
-                        // guard remain on their unfiltered readings.
+                        // Apply TX-specific peak ballistics after detector
+                        // calibration. HPSDR supplies the maximum detector
+                        // count observed since the previous meter tick, so short
+                        // speech peaks are not lost between 30 Hz publications.
+                        // Native rig telemetry and amplifier readings remain
+                        // authoritative where supplied. SWR and its protection
+                        // path continue to use the independent unfiltered data.
                         let fwd_w = match fwd_w.filter(|w| w.is_finite() && *w >= 0.0) {
                             Some(measured) => {
                                 let shown = match engine.tx_power_held {
                                     Some((held, at)) => {
-                                        meter_ballistics(held, measured, now.duration_since(at))
+                                        tx_power_ballistics(held, measured, now.duration_since(at))
                                     }
                                     None => measured,
                                 };
@@ -24525,6 +24531,20 @@ mod tx_voice_tester_tests {
     }
 }
 
+/// TX power meter ballistics: prompt attack for keyed carriers and short
+/// modulation peaks, with a slower release so the reading remains legible
+/// between syllables. Input is already calibrated in watts.
+fn tx_power_ballistics(held: f32, measured: f32, dt: Duration) -> f32 {
+    const ATTACK_S: f32 = 0.015;
+    const RELEASE_S: f32 = 0.300;
+    if !held.is_finite() {
+        return measured;
+    }
+    let tau = if measured > held { ATTACK_S } else { RELEASE_S };
+    let k = 1.0 - (-dt.as_secs_f32() / tau).exp();
+    held + k * (measured - held)
+}
+
 /// An S-meter's ballistics on this engine's own measurement: up quickly, so
 /// a signal coming in shows at once, and back down slowly, as a rig's meter
 /// does, rather than following every block. The demodulator's power average
@@ -24541,6 +24561,35 @@ fn meter_ballistics(held: f32, measured: f32, dt: Duration) -> f32 {
     let tau = if measured > held { ATTACK_S } else { RELEASE_S };
     let k = 1.0 - (-dt.as_secs_f32() / tau).exp();
     held + k * (measured - held)
+}
+
+#[cfg(test)]
+mod tx_power_ballistics_tests {
+    use super::tx_power_ballistics;
+    use std::time::Duration;
+
+    #[test]
+    fn tx_power_attack_reaches_a_carrier_promptly() {
+        let shown = tx_power_ballistics(0.0, 100.0, Duration::from_millis(33));
+        assert!(shown > 85.0, "33 ms attack should show most of a carrier: {shown}");
+    }
+
+    #[test]
+    fn tx_power_release_is_smoother_than_attack() {
+        let after_33ms = tx_power_ballistics(100.0, 0.0, Duration::from_millis(33));
+        assert!(after_33ms > 85.0, "release should retain most of the reading: {after_33ms}");
+        let attack_after_33ms = tx_power_ballistics(0.0, 100.0, Duration::from_millis(33));
+        assert!(attack_after_33ms > after_33ms);
+    }
+
+    #[test]
+    fn tx_power_ballistics_converge_to_steady_carrier() {
+        let mut shown = 0.0;
+        for _ in 0..30 {
+            shown = tx_power_ballistics(shown, 100.0, Duration::from_millis(33));
+        }
+        assert!((shown - 100.0).abs() < 0.1);
+    }
 }
 
 #[cfg(test)]
