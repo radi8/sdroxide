@@ -1127,6 +1127,7 @@ impl SdroxideApp {
                                 shown,
                                 smeter::TraceOpts::of(&self.ui_settings),
                                 snr.as_ref(),
+                                self.smeter_power_full_scale_w(),
                             )
                             .on_hover_text(hover);
                             if resp.clicked() {
@@ -1968,6 +1969,19 @@ impl SdroxideApp {
     /// mean — then the face is left out of the click cycle.
     // Why: HDZ 2026-11-09: "wenn wir S/N haben, da ein eigenes Instrument
     //      haben, die werden ja mit Linksklick durchgeschaltet".
+    /// The selected full scale for the calibrated HPSDR forward-power meter.
+    /// Empty or invalid calibration deliberately leaves the backend's native
+    /// TX meter unchanged.
+    fn smeter_power_full_scale_w(&self) -> Option<f32> {
+        let cfg = self.radio_cfg.as_ref()?;
+        if cfg.backend != sdroxide_types::Backend::Hpsdr {
+            return None;
+        }
+        let calibration = &cfg.hpsdr.power_meter;
+        (calibration.is_configured() && calibration.validate().is_ok())
+            .then_some(calibration.full_scale_w)
+    }
+
     fn smeter_snr(&self) -> Option<smeter::SnrReading> {
         let g = self.snr_last.as_deref()?;
         let hz = self.state.rx_freq_hz();
@@ -2046,6 +2060,7 @@ impl SdroxideApp {
                 shown,
                 smeter::TraceOpts::of(&self.ui_settings),
                 snr.as_ref(),
+                self.smeter_power_full_scale_w(),
             )
             .on_hover_text(smeter_hover(hover, shown));
             if resp.clicked() {
