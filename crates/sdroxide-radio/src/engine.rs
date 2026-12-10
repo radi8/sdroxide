@@ -595,6 +595,10 @@ const HD_RADIO_RETUNE_HZ: f64 = 100_000.0;
 /// nothing for the second it takes to re-acquire.
 const RDS_RETUNE_HZ: f64 = 50_000.0;
 
+/// Keep the transmit meter visible briefly after unkeying, so the last
+/// reading remains available while the operator releases the PTT or key.
+const TX_DISPLAY_HOLD: Duration = Duration::from_millis(1_500);
+
 pub struct EngineHandles {
     pub cmd_tx: Sender<Command>,
     pub event_rx: Receiver<RadioEvent>,
@@ -3724,6 +3728,9 @@ struct Engine {
     /// Forward TX power after measurement ballistics. Separate from the UI's
     /// visual needle/peak motion; reset whenever transmit or the reading ends.
     tx_power_held: Option<(f32, Instant)>,
+    /// Last published TX meter values and their timestamp. This is display
+    /// state only; it does not feed back into power ballistics or protection.
+    tx_display_held: Option<(TxMeters, Instant)>,
     /// Dial the RDS decoder was last reading, so a retune can be told from the
     /// endless small offset changes this engine makes for its own reasons
     /// (centre moves, satellite Doppler). See [`RDS_RETUNE_HZ`].
@@ -5263,6 +5270,7 @@ fn engine_thread(
         last_s_dbm: -127.0,
         meter_held: None,
         tx_power_held: None,
+        tx_display_held: None,
         rds_dial_hz: 0.0,
         drm_dial_hz: 0.0,
         hd_dial_hz: 0.0,
@@ -6171,7 +6179,7 @@ fn engine_thread(
                             }
                         }
 
-                        TxMeters {
+                        let tx_meters = TxMeters {
                             fwd_w,
                             swr,
                             alc,
@@ -6179,7 +6187,9 @@ fn engine_thread(
                             rfl_w,
                             fwd_detector: detector_readings.map(|(fwd, _)| fwd),
                             rev_detector: detector_readings.map(|(_, rev)| rev),
-                        }
+                        };
+                        engine.tx_display_held = Some((tx_meters, now));
+                        tx_meters
                     }),
                     stereo: false,
                     tone: None,
@@ -6196,6 +6206,17 @@ fn engine_thread(
                 // Do not carry a previous over's power filter state into the
                 // next transmission. TX display hold is a separate later stage.
                 engine.tx_power_held = None;
+                // Keep the last TX meter values visible briefly after unkeying.
+                // The timestamp is from the last active TX sample, not refreshed
+                // during receive, so the hold expires after a fixed interval.
+                let held_tx = engine.tx_display_held.and_then(|(tx, at)| {
+                    if now.duration_since(at) <= TX_DISPLAY_HOLD {
+                        Some(tx)
+                    } else {
+                        engine.tx_display_held = None;
+                        None
+                    }
+                });
                 // Not transmitting: both SWR counters belong to an over, so they
                 // reset here. Doing it on every receive sample rather than at
                 // one un-key site means no path out of transmit can leave a
@@ -6227,7 +6248,7 @@ fn engine_thread(
                     adc_peak_dbfs,
                     adc_clip,
                     adc_overload,
-                    tx: None,
+                    tx: held_tx,
                     stereo,
                     tone,
                     passband_dbfs,
