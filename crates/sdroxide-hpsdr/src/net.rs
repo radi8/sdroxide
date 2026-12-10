@@ -1180,7 +1180,7 @@ impl HpsdrBoard {
         let temp_centi_c = Arc::new(AtomicI32::new(TEMP_UNKNOWN));
         let fwd_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         let rev_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
-        let fwd_power_peak_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
+        let fwd_power_peak_raw = Arc::new(AtomicU16::new(0));
         let lna_gain_centi_db = Arc::new(AtomicI32::new((lna_gain_db * 100.0) as i32));
         let adc_overload = Arc::new(AtomicBool::new(false));
         if auto_gain.enabled && board_has_lna_gain(&board) {
@@ -1512,8 +1512,8 @@ impl HpsdrRx {
         if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) {
             return None;
         }
-        let peak = self.dev.fwd_power_peak_raw.swap(POWER_UNKNOWN, Ordering::Relaxed);
-        (peak != POWER_UNKNOWN).then_some(peak)
+        let peak = self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+        (peak > 0).then_some(peak)
     }
 
     /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
