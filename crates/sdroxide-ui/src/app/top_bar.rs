@@ -5880,24 +5880,13 @@ impl SdroxideApp {
         }
     }
 
-    /// Read the radio's settings if nothing has yet, where the connected radio
-    /// could be an FDM-DUO: [`Self::duo_presets_apply`] needs them, and they
-    /// are otherwise read only when Settings or the DIV box first asks. Without
-    /// this the power buttons, and the AMP panel's "never borrow DRV" rule,
-    /// were missing after a restart until Settings was opened (AJ3G, 18 Oct
-    /// 2026). Once read it is never `None` again; on a
-    /// remote client it is the replayed copy.
-    pub(in crate::app) fn load_radio_cfg_for_duo(&mut self) {
-        if self.radio_cfg.is_some() {
-            return;
-        }
-        let maybe_duo = self.caps.as_ref().is_some_and(|c| {
-            c.tx_channels > 0
-                && (c.driver == "elad"
-                    || (c.driver == "cat"
-                        && c.label == format!("{} (CAT)", sdroxide_types::CatFamily::Elad.label())))
-        });
-        if maybe_duo {
+    /// Read the radio's settings on first use. The main TX meter needs the
+    /// HPSDR detector calibration even when no settings window has been opened;
+    /// the FDM-DUO power presets and AMP panel need the same persisted config.
+    /// Once read it is never `None` again; on a remote client it is the replayed
+    /// copy.
+    pub(in crate::app) fn load_radio_cfg(&mut self) {
+        if self.radio_cfg.is_none() {
             self.radio_cfg = self.ctrl.radio_config();
         }
     }
