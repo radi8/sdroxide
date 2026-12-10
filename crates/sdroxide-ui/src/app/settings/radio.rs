@@ -1116,7 +1116,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
         "Use logarithmic detectors for SWR",
     )
     .on_hover_text(
-        "Enable for an external AD8307-style logarithmic forward/reverse detector bridge. Leave off for the HL2 native linear bridge.",
+        "Enable when using an external bridge with logarithmic forward and reverse power detectors, such as AD8307-based detectors. Leave disabled when using a conventional linear detector bridge.",
     );
     ui.add_space(3.0);
     if !wizard.active {
