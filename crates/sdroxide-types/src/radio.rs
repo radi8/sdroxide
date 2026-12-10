@@ -1744,6 +1744,10 @@ pub struct HpsdrConfig {
     /// other radio backends can adopt the same measured-power curve.
     #[serde(default)]
     pub power_meter: PowerMeterCalibration,
+    /// Interpret HL2 ADC readings as logarithmic detector outputs for SWR.
+    /// Off preserves the native linear-bridge calculation.
+    #[serde(default)]
+    pub logarithmic_swr: bool,
     /// Where an HL2IOBoard on the accessory bus takes its receive signal from.
     /// Only meaningful when such a board is fitted — it is found automatically —
     /// and only worth moving off the default by an operator who has wired the
@@ -1883,6 +1887,7 @@ impl Default for HpsdrConfig {
             invert_spectrum: Self::default_invert_spectrum(),
             pa_enable: Self::default_pa_enable(),
             power_meter: PowerMeterCalibration::default(),
+            logarithmic_swr: false,
             io_rx_input: HpsdrIoRxInput::Radio,
             ppm: 0.0,
             ddc: 0,
