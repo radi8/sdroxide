@@ -958,6 +958,7 @@ fn reading(meters: Option<&Meters>, calibrated_power_full_scale_w: Option<f32>) 
             calibrated_power_full_scale_w.filter(|v| v.is_finite() && *v > 0.0),
             tx.fwd_w.filter(|v| v.is_finite() && *v >= 0.0),
         ) {
+            let over_range = w > full;
             let right = tx.swr.map_or_else(
                 || format!("ALC {:.0}%", tx.alc.clamp(0.0, 1.0) * 100.0),
                 |swr| format!("SWR {swr:.1}"),
@@ -965,11 +966,15 @@ fn reading(meters: Option<&Meters>, calibrated_power_full_scale_w: Option<f32>) 
             return Reading {
                 scale: power_scale(full),
                 frac: (w / full).clamp(0.0, 1.0),
-                chip: format!("{w:.1} W"),
+                chip: if over_range {
+                    format!("{w:.1} W OVR")
+                } else {
+                    format!("{w:.1} W")
+                },
                 accent: RED(),
                 right,
                 right_strong: true,
-                right_alert: false,
+                right_alert: over_range,
             };
         }
         let power = match tx.fwd_w {
@@ -2167,5 +2172,70 @@ mod tests {
         assert!(e.iter().any(|f| (f - frac_of(S9_DBM)).abs() < 1e-6));
         assert_eq!(led_edges(&ScaleKind::Alc, 940.0).len() - 1, 120);
         assert_eq!(led_edges(&ScaleKind::Alc, 300.0).len() - 1, 50);
+    }
+}
+
+/// The calibrated TX reading is shared by the needle, bar/LED and trace
+/// faces. Over-range must therefore be represented in this common reading,
+/// while retaining the measured wattage and the independent SWR/ALC readout.
+#[cfg(test)]
+mod calibrated_power_reading_tests {
+    use super::{reading, ScaleKind};
+    use sdroxide_types::{Meters, TxMeters};
+
+    fn meters(forward_w: f32, swr: Option<f32>) -> Meters {
+        Meters {
+            s_dbm: -127.0,
+            adc_peak_dbfs: f32::NEG_INFINITY,
+            pa_temp_c: None,
+            adc_clip: 0.0,
+            adc_overload: None,
+            tx: Some(TxMeters {
+                fwd_w: Some(forward_w),
+                swr,
+                alc: 0.5,
+                po: None,
+                rfl_w: None,
+                fwd_detector: None,
+                rev_detector: None,
+            }),
+            stereo: false,
+            tone: None,
+            passband_dbfs: f32::NEG_INFINITY,
+            puresignal: None,
+            voice: None,
+        }
+    }
+
+    #[test]
+    fn calibrated_power_above_full_scale_is_labelled_over_range() {
+        let meters = meters(120.0, Some(1.2));
+        let r = reading(Some(&meters), Some(100.0));
+
+        assert_eq!(r.scale.kind, ScaleKind::Power);
+        assert_eq!(r.frac, 1.0);
+        assert_eq!(r.chip, "120.0 W OVR");
+        assert_eq!(r.right, "SWR 1.2");
+        assert!(r.right_alert);
+    }
+
+    #[test]
+    fn calibrated_power_at_full_scale_is_not_labelled_over_range() {
+        let meters = meters(100.0, Some(1.2));
+        let r = reading(Some(&meters), Some(100.0));
+
+        assert_eq!(r.frac, 1.0);
+        assert_eq!(r.chip, "100.0 W");
+        assert!(!r.right_alert);
+    }
+
+    #[test]
+    fn over_range_without_swr_keeps_alc_readout_and_marks_warning() {
+        let meters = meters(120.0, None);
+        let r = reading(Some(&meters), Some(100.0));
+
+        assert_eq!(r.chip, "120.0 W OVR");
+        assert_eq!(r.right, "ALC 50%");
+        assert!(r.right_alert);
     }
 }
