@@ -103,7 +103,10 @@ impl PowerMeterCalibration {
     ///
     /// Interpolate only within the recorded range. The zero-watt reference
     /// maps its measured detector baseline to zero; values below that baseline
-    /// and above the highest measured point are not extrapolated.
+    /// and above the highest measured point saturate at the selected full
+    /// scale rather than becoming unavailable. This lets the TX meter indicate
+    /// an over-range detector reading by pegging at full scale; it does not
+    /// extrapolate a wattage beyond the calibration curve.
     /// Invalid or incomplete curves return `None`.
     pub fn power_w_at(&self, reading: f32) -> Option<f32> {
         if !reading.is_finite() || reading < 0.0 {
@@ -123,7 +126,7 @@ impl PowerMeterCalibration {
         }
         let last = self.points.last()?;
         if reading > last.reading {
-            return None;
+            return Some(self.full_scale_w);
         }
 
         for pair in self.points.windows(2) {
@@ -376,7 +379,7 @@ mod power_meter_calibration_tests {
         assert_eq!(calibration.power_w_at(600.0), Some(10.0));
         assert_eq!(calibration.power_w_at(800.0), Some(55.0));
         assert_eq!(calibration.power_w_at(1000.0), Some(100.0));
-        assert_eq!(calibration.power_w_at(1001.0), None);
+        assert_eq!(calibration.power_w_at(1001.0), Some(100.0));
     }
 
     #[test]
