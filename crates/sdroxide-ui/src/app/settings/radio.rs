@@ -1135,7 +1135,8 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 // as the AD8307 have a non-zero output at their noise floor.
                 wizard.points.clear();
                 wizard.power_entry.clear();
-                wizard.use_dbm = true;
+                // Watts is the default input unit; dBm remains available as an option.
+                wizard.use_dbm = false;
                 wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
                 wizard.status = "Set TX output to zero watts, key the transmitter, let the FWD detector settle, then record the zero-watt reference.".into();
             }
@@ -1215,8 +1216,8 @@ pub(in crate::app) fn settings_hpsdr_tab(
                             wizard.status = "Enter a positive, finite measured power.".into();
                         } else if previous.is_some_and(|p| reading <= p.reading || power_w < p.power_w) {
                             wizard.status = "This point must have a higher FWD reading and no lower power than the previous point.".into();
-                        } else if power_w > wizard.full_scale_w {
-                            wizard.status = "Measured power exceeds the selected full-scale range.".into();
+                        } else if power_w > wizard.full_scale_w * 1.25 {
+                            wizard.status = "Measured power exceeds 125% of the selected full-scale range.".into();
                         } else {
                             wizard.points.push(sdroxide_types::PowerCalibrationPoint { reading, power_w });
                             wizard.power_entry.clear();
