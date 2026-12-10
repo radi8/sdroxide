@@ -552,6 +552,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
         temp_centi_c,
         fwd_power_raw,
         rev_power_raw,
+        fwd_power_peak_raw,
         mut tx,
         ctrl,
     } = ctx;
