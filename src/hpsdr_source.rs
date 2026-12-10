@@ -122,6 +122,8 @@ pub struct HpsdrSource {
     label: String,
     /// See [`sdroxide_types::HpsdrConfig::tx_latency_ms`].
     tx_latency_ms: f64,
+    /// Whether this radio's external bridge uses logarithmic detectors for SWR.
+    logarithmic_swr: bool,
 
     // ── PureSignal ──
     /// The predistortion loop, present exactly when the operator has asked for
@@ -308,6 +310,7 @@ impl HpsdrSource {
             // `HpsdrConfig::TX_LATENCY_MS_RANGE`). A `radio.json` written by
             // hand, or by the one build whose ceiling was 1000 ms, still opens
             // on something the ring can hold.
+            logarithmic_swr: cfg.logarithmic_swr,
             tx_latency_ms: cfg.tx_latency_ms.clamp(
                 *sdroxide_types::HpsdrConfig::TX_LATENCY_MS_RANGE.start(),
                 *sdroxide_types::HpsdrConfig::TX_LATENCY_MS_RANGE.end(),
@@ -873,7 +876,12 @@ impl IqSource for HpsdrSource {
     }
 
     fn tx_telemetry(&mut self) -> Option<sdroxide_types::TxTelemetry> {
-        let swr = self.rx.as_ref()?.swr()?;
+        let rx = self.rx.as_ref()?;
+        let swr = if self.logarithmic_swr {
+            rx.swr_log_detector()?
+        } else {
+            rx.swr()?
+        };
         Some(sdroxide_types::TxTelemetry {
             fwd_w: None,
             swr: Some(swr),
