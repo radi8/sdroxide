@@ -83,8 +83,8 @@ impl PowerMeterCalibration {
             if !point.power_w.is_finite() || point.power_w < 0.0 {
                 return Err("calibration power must be finite and non-negative");
             }
-            if point.power_w > self.full_scale_w {
-                return Err("calibration power must not exceed the selected full scale");
+            if point.power_w > self.full_scale_w * 1.25 {
+                return Err("calibration power must not exceed 125% of the selected full scale");
             }
             if index > 0 {
                 let previous = &self.points[index - 1];
@@ -440,9 +440,22 @@ mod power_meter_calibration_tests {
     }
 
     #[test]
-    fn rejects_power_above_full_scale_and_unknown_range() {
+    fn permits_calibration_to_125_percent_of_full_scale() {
+        let mut calibration = curve();
+        calibration.points[3].power_w = 120.0;
+        assert!(calibration.validate().is_ok());
+
+        calibration.points[3].power_w = 125.0;
+        assert!(calibration.validate().is_ok());
+
+        calibration.points[3].power_w = 125.1;
+        assert!(calibration.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_power_above_125_percent_and_unknown_range() {
         let mut excessive = curve();
-        excessive.points[3].power_w = 101.0;
+        excessive.points[3].power_w = 126.0;
         assert!(excessive.validate().is_err());
 
         let mut unknown_range = curve();
