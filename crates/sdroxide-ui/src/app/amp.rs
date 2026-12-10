@@ -34,10 +34,6 @@ pub(in crate::app) struct AmpMeters {
     perf: Perf,
     /// Which bypass readings came from the radio this frame (see [`from_rig`]).
     rig: RigFill,
-    /// The active HPSDR detector calibration's display range. Applied only to
-    /// radio-sourced FWD/RFL readings in bypass; amplifier readings keep their
-    /// own ranges.
-    rig_power_full_scale_w: Option<f32>,
     /// The SWR at which the panel warns: the transmitter's tune limit (see
     /// [`swr_past`]).
     swr_warn: f32,
@@ -54,7 +50,6 @@ impl Default for AmpMeters {
             range: RangeWatch::default(),
             perf: Perf::default(),
             rig: RigFill::default(),
-            rig_power_full_scale_w: None,
             swr_warn: f32::INFINITY,
         }
     }
@@ -400,19 +395,7 @@ impl AmpMeter {
 
 /// The legend's word on a meter's scale. RFL is on a fifth of FWD's range, so
 /// it names its own full scale, not the range's.
-fn scale_note(
-    m: AmpMeter,
-    ranged: Option<PowerRange>,
-    rescaled: bool,
-    calibrated_full: Option<f32>,
-) -> String {
-    if let Some(full) = calibrated_full {
-        let mut note = format!(", {:.0} W scale", full);
-        if rescaled {
-            note.push_str(&tr!("amp-rescaled"));
-        }
-        return note;
-    }
+fn scale_note(m: AmpMeter, ranged: Option<PowerRange>, rescaled: bool) -> String {
     let rfl = m == AmpMeter::Rfl;
     match (ranged, rfl, rescaled) {
         (Some(PowerRange::Ten), false, true) => tr!("amp-t-10-w-scale-rescaled"),
@@ -425,21 +408,6 @@ fn scale_note(
         (Some(PowerRange::Hundred), true, false) => tr!("amp-t-20-w-scale"),
         (_, _, true) => tr!("amp-rescaled"),
         (_, _, false) => "".into(),
-    }
-}
-
-/// The full scale for radio-sourced readings in bypass when the HPSDR detector
-/// calibration is active. RFL retains the panel's one-fifth scale relationship
-/// to FWD; DRV and amplifier readings continue to use the amplifier's ranges.
-fn rig_range_full(m: AmpMeter, rig: RigFill, full_scale_w: Option<f32>) -> Option<f32> {
-    let full = full_scale_w.filter(|w| w.is_finite() && *w > 0.0)?;
-    if rig.fwd != Some("rig") {
-        return None;
-    }
-    match m {
-        AmpMeter::Fwd => Some(full),
-        AmpMeter::Rfl if rig.rfl.is_some() => Some(full / 5.0),
-        _ => None,
     }
 }
 
@@ -871,18 +839,6 @@ impl SdroxideApp {
         let mut open = self.show_amp;
         let title = format!("AMP · {}", self.amp_status.model.short());
         let mut st = self.amp_status.clone();
-        // The calibration lives in the radio's radio.json, which is not
-        // necessarily loaded until a panel asks for it. Read it when the AMP
-        // window opens so its FWD/RFL scales can use the selected full scale.
-        if self.radio_cfg.is_none() {
-            self.radio_cfg = self.ctrl.radio_config();
-        }
-        self.amp_meter.rig_power_full_scale_w = self.radio_cfg.as_ref().and_then(|cfg| {
-            (cfg.backend == sdroxide_types::Backend::Hpsdr
-                && cfg.hpsdr.power_meter.is_configured()
-                && cfg.hpsdr.power_meter.validate().is_ok())
-            .then_some(cfg.hpsdr.power_meter.full_scale_w)
-        });
         // In bypass, what the amplifier doesn't measure comes from the radio.
         let tx = self.meters.as_ref().and_then(|m| m.tx.as_ref());
         if let Some(r) = st.readings {
@@ -1146,21 +1102,16 @@ fn amp_panel_inner(
     let level = |g: AmpGauge| live.then(|| st.alerts.shown(&limits, g, &r));
     view.range.update(now, live, &r);
     let range = view.range.range;
-    let rig_power_full_scale_w = view.rig_power_full_scale_w;
     // A reading's value and full scale, on the power range when it has one.
     let read = |m: AmpMeter| {
         let (value, full, zones) = m.read(&r, &limits);
-        if let Some(rf) = rig_range_full(m, rig, rig_power_full_scale_w) {
-            (value, rf, zones.zoomed(rf / full), None, Some(rf))
-        } else {
-            match m.range_full(range) {
-                Some(rf) => (value, rf, zones.zoomed(rf / full), Some(range), None),
-                None => (value, full, zones, None, None),
-            }
+        match m.range_full(range) {
+            Some(rf) => (value, rf, zones.zoomed(rf / full), Some(range)),
+            None => (value, full, zones, None),
         }
     };
     let dial = |m: AmpMeter, zoom: f32| {
-        let (value, full, zones, ranged, calibrated_full) = read(m);
+        let (value, full, zones, ranged) = read(m);
         Dial {
             name: m.label(),
             readout: live.then(|| m.text(&r)),
@@ -1168,7 +1119,7 @@ fn amp_panel_inner(
             full: full * zoom,
             zones: zones.zoomed(zoom),
             live,
-            note: scale_note(m, ranged, zoom != 1.0, calibrated_full),
+            note: scale_note(m, ranged, zoom != 1.0),
             unsure: past
                 && match m {
                     AmpMeter::Fwd => rig.fwd == Some("rig"),
@@ -1192,8 +1143,8 @@ fn amp_panel_inner(
         for i in 0..2 {
             let pair = &mut view.pairs[i];
             if let Some(b) = pair.bottom {
-                let (tv, tf, _, _, _) = read(pair.top);
-                let (bv, bf, _, _, _) = read(b);
+                let (tv, tf, _, _) = read(pair.top);
+                let (bv, bf, _, _) = read(b);
                 view.zoom[i] = if live { rescale(view.zoom[i], tv / tf, bv, bf) } else { 1.0 };
             } else {
                 view.zoom[i] = 1.0;
@@ -2146,20 +2097,6 @@ mod tests {
     }
 
     #[test]
-    fn calibrated_radio_power_uses_the_stored_full_scale() {
-        use super::{rig_range_full, AmpMeter, RigFill};
-        let rig = RigFill { fwd: Some("rig"), rfl: Some("rig"), swr: true };
-        assert_eq!(rig_range_full(AmpMeter::Fwd, rig, Some(500.0)), Some(500.0));
-        assert_eq!(rig_range_full(AmpMeter::Rfl, rig, Some(500.0)), Some(100.0));
-        // DRV remains on the amplifier's own range.
-        assert_eq!(rig_range_full(AmpMeter::Drv, rig, Some(500.0)), None);
-        // No calibrated radio reading, or no valid calibration, keeps the
-        // existing automatic amplifier range.
-        assert_eq!(rig_range_full(AmpMeter::Fwd, RigFill::default(), Some(500.0)), None);
-        assert_eq!(rig_range_full(AmpMeter::Fwd, rig, None), None);
-    }
-
-    #[test]
     fn a_duo_that_flags_its_reading_never_borrows_drv() {
         use sdroxide_types::TxMeters;
         // AJ3G, 18 Oct, into an open: the DUO folded back and flagged FP and
@@ -2343,19 +2280,18 @@ mod tests {
     fn rfl_names_its_own_scale() {
         // The 10 W range puts RFL on 2 W; the legend said "10 W" (AJ3G's
         // screenshot, 18 Oct 2026).
-        let rfl = scale_note(AmpMeter::Rfl, Some(PowerRange::Ten), false, None);
+        let rfl = scale_note(AmpMeter::Rfl, Some(PowerRange::Ten), false);
         assert_eq!(rfl, ", 2 W scale");
         assert_eq!(
             rfl,
             format!(", {} W scale", AmpMeter::Rfl.range_full(PowerRange::Ten).unwrap())
         );
-        let rfl = scale_note(AmpMeter::Rfl, Some(PowerRange::Hundred), false, None);
+        let rfl = scale_note(AmpMeter::Rfl, Some(PowerRange::Hundred), false);
         assert_eq!(
             rfl,
             format!(", {} W scale", AmpMeter::Rfl.range_full(PowerRange::Hundred).unwrap())
         );
-        assert_eq!(scale_note(AmpMeter::Drv, Some(PowerRange::Ten), false, None), ", 10 W scale");
-        assert_eq!(scale_note(AmpMeter::Fwd, None, false, Some(500.0)), ", 500 W scale");
+        assert_eq!(scale_note(AmpMeter::Drv, Some(PowerRange::Ten), false), ", 10 W scale");
     }
 
     #[test]
