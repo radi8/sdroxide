@@ -1146,10 +1146,11 @@ fn amp_panel_inner(
     let level = |g: AmpGauge| live.then(|| st.alerts.shown(&limits, g, &r));
     view.range.update(now, live, &r);
     let range = view.range.range;
+    let rig_power_full_scale_w = view.rig_power_full_scale_w;
     // A reading's value and full scale, on the power range when it has one.
     let read = |m: AmpMeter| {
         let (value, full, zones) = m.read(&r, &limits);
-        if let Some(rf) = rig_range_full(m, rig, view.rig_power_full_scale_w) {
+        if let Some(rf) = rig_range_full(m, rig, rig_power_full_scale_w) {
             (value, rf, zones.zoomed(rf / full), None, Some(rf))
         } else {
             match m.range_full(range) {
