@@ -941,6 +941,8 @@ pub(crate) struct ThreadCtx {
     pub temp_centi_c: Arc<AtomicI32>,
     pub fwd_power_raw: Arc<AtomicU16>,
     pub rev_power_raw: Arc<AtomicU16>,
+    /// Highest raw forward detector count since the last meter read.
+    pub fwd_power_peak_raw: Arc<AtomicU16>,
     pub tx: Consumer<f32>,
     pub ctrl: Receiver<Ctrl>,
 }
@@ -1007,6 +1009,7 @@ struct DevInner {
     temp_centi_c: Arc<AtomicI32>,
     fwd_power_raw: Arc<AtomicU16>,
     rev_power_raw: Arc<AtomicU16>,
+    fwd_power_peak_raw: Arc<AtomicU16>,
     /// The TX ring's feed end, claimable exactly once — by DDC 0's stream.
     tx_endpoint: Mutex<Option<Producer<f32>>>,
     /// Which DDCs have a live [`HpsdrRx`], so one cannot be vended twice: two
@@ -1177,6 +1180,7 @@ impl HpsdrBoard {
         let temp_centi_c = Arc::new(AtomicI32::new(TEMP_UNKNOWN));
         let fwd_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         let rev_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
+        let fwd_power_peak_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         let lna_gain_centi_db = Arc::new(AtomicI32::new((lna_gain_db * 100.0) as i32));
         let adc_overload = Arc::new(AtomicBool::new(false));
         if auto_gain.enabled && board_has_lna_gain(&board) {
@@ -1209,6 +1213,7 @@ impl HpsdrBoard {
             temp_centi_c: Arc::clone(&temp_centi_c),
             fwd_power_raw: Arc::clone(&fwd_power_raw),
             rev_power_raw: Arc::clone(&rev_power_raw),
+            fwd_power_peak_raw: Arc::clone(&fwd_power_peak_raw),
             tuner_status: Arc::clone(&tuner_status),
             tx: tx_cons,
             ctrl: ctrl_rx,
@@ -1247,6 +1252,7 @@ impl HpsdrBoard {
                 temp_centi_c,
                 fwd_power_raw,
                 rev_power_raw,
+                fwd_power_peak_raw,
                 tuner_status,
                 tx_endpoint: Mutex::new(Some(tx_prod)),
                 attached: Mutex::new(std::collections::HashSet::new()),
@@ -1497,6 +1503,17 @@ impl HpsdrRx {
         }
 
         Some((fwd, rev))
+    }
+
+    /// Consume the highest raw forward-detector count since the previous call.
+    /// This peak window is independent of the continuously smoothed reading
+    /// used for SWR and diagnostics.
+    pub fn take_power_detector_peak_reading(&self) -> Option<u16> {
+        if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) {
+            return None;
+        }
+        let peak = self.dev.fwd_power_peak_raw.swap(POWER_UNKNOWN, Ordering::Relaxed);
+        (peak != POWER_UNKNOWN).then_some(peak)
     }
 
     /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
