@@ -802,7 +802,19 @@ fn power_scale(full_scale_w: f32) -> Scale {
         grid_at(0.5, &format!("{:.0}", full_scale_w * 0.5), false),
         grid_at(0.75, &format!("{:.0}", full_scale_w * 0.75), false),
     ];
-    Scale { kind: ScaleKind::Power, ticks, grid, stops: po_stops() }
+    // The calibrated meter runs through its normal cool colours up to full
+    // scale, then changes to red at the limit. Readings beyond the last
+    // calibration point are pegged at 100% by power_w_at(), so both the live
+    // bar and the scrolling trace show a full-scale red indication.
+    let m = meter();
+    let stops = vec![
+        (0.00, m.ramp_lo),
+        (0.35, m.ramp_mid),
+        (0.90, m.ramp_hi),
+        (0.9999, m.ramp_hi),
+        (1.00, RED()),
+    ];
+    Scale { kind: ScaleKind::Power, ticks, grid, stops }
 }
 
 /// 0…100 % of the rig's own power-output meter.
