@@ -3721,6 +3721,9 @@ struct Engine {
     /// The S-meter as this engine measures it, after its ballistics, and
     /// when: see [`meter_ballistics`].
     meter_held: Option<(f32, Instant)>,
+    /// Forward TX power after measurement ballistics. Separate from the UI's
+    /// visual needle/peak motion; reset whenever transmit or the reading ends.
+    tx_power_held: Option<(f32, Instant)>,
     /// Dial the RDS decoder was last reading, so a retune can be told from the
     /// endless small offset changes this engine makes for its own reasons
     /// (centre moves, satellite Doppler). See [`RDS_RETUNE_HZ`].
@@ -5259,6 +5262,7 @@ fn engine_thread(
         rigctld_seen: None,
         last_s_dbm: -127.0,
         meter_held: None,
+        tx_power_held: None,
         rds_dial_hz: 0.0,
         drm_dial_hz: 0.0,
         hd_dial_hz: 0.0,
@@ -6101,6 +6105,31 @@ fn engine_thread(
                             tele.rfl_w.or(calibrated_rfl),
                         );
 
+                        // Apply the same fast-attack / slow-release ballistics
+                        // as the engine-measured S-meter, but to calibrated
+                        // watts after the detector curve. The Protocol-1 HL2
+                        // path already smooths raw detector counts at packet
+                        // rate; this second stage stabilises the 30 Hz power
+                        // publication without averaging logarithmic detector
+                        // counts as though they were watts. SWR and the safety
+                        // guard remain on their unfiltered readings.
+                        let fwd_w = match fwd_w.filter(|w| w.is_finite() && *w >= 0.0) {
+                            Some(measured) => {
+                                let shown = match engine.tx_power_held {
+                                    Some((held, at)) => {
+                                        meter_ballistics(held, measured, now.duration_since(at))
+                                    }
+                                    None => measured,
+                                };
+                                engine.tx_power_held = Some((shown, now));
+                                Some(shown)
+                            }
+                            None => {
+                                engine.tx_power_held = None;
+                                None
+                            }
+                        };
+
                         // Sample the raw inputs, both calibration lookups, the
                         // backend telemetry, and the values actually published
                         // to the UI. At 30 Hz, every 100th detector sample is
@@ -6155,6 +6184,9 @@ fn engine_thread(
                     voice: engine.tx_voice.take_meters(),
                 })
             } else {
+                // Do not carry a previous over's power filter state into the
+                // next transmission. TX display hold is a separate later stage.
+                engine.tx_power_held = None;
                 // Not transmitting: both SWR counters belong to an over, so they
                 // reset here. Doing it on every receive sample rather than at
                 // one un-key site means no path out of transmit can leave a
