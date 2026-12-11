@@ -883,11 +883,12 @@ pub(crate) fn run(ctx: ThreadCtx) {
                     if hermes_lite && let Some(c) = info.ain5.and_then(hl2_temperature_c) {
                         temp_centi_c.store((c * 100.0) as i32, Ordering::Relaxed);
                     }
-                    // Record the values at the Protocol-1 boundary, before
-                    // either detector's EMA or the radio-console conversion.
-                    // The two detectors arrive in different status sets, so the
-                    // EP6 sequence and per-set presence flags matter when
-                    // comparing the channels.
+                    // Preserve the raw protocol-boundary observation, then
+                    // record the exact values entering the peak accumulator.
+                    // This second event correlates the unaveraged ADC count,
+                    // filtered count, TX gate and accumulated peak at each
+                    // forward-detector update. It is deliberately diagnostic
+                    // only: it does not change the meter data path.
                     if hermes_lite && (info.fwd_power_raw.is_some() || info.rev_power_raw.is_some()) {
                         tracing::debug!(
                             target: "sdroxide_hpsdr::power_diagnostic",
@@ -902,23 +903,27 @@ pub(crate) fn run(ctx: ThreadCtx) {
 
                     if hermes_lite {
                         if let Some(raw) = info.fwd_power_raw {
+                            let tx_keyed = transmitting.load(Ordering::Relaxed);
                             let next = match fwd_ema {
                                 Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
                                 None => f32::from(raw),
                             };
                             fwd_ema = Some(next);
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
-                            // Preserve the unaveraged detector maximum only
-                            // while keyed. Receive-time ADC glitches must never
-                            // enter the next TX meter interval.
-                            if transmitting.load(Ordering::Relaxed) {
-                                fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed);
-                            }
+                            let peak_after = if tx_keyed {
+                                fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed).max(raw)
+                            } else {
+                                fwd_power_peak_raw.load(Ordering::Relaxed)
+                            };
                             tracing::debug!(
-                                "HL2 FWD EMA: input={} filtered={:.1} stored={}",
-                                raw,
-                                next,
-                                next.round() as u16
+                                target: "sdroxide_hpsdr::power_keydown_trace",
+                                elapsed_us = started.elapsed().as_micros() as u64,
+                                ep6_seq = info.seq,
+                                tx_keyed,
+                                fwd_adc_raw = raw,
+                                fwd_ema = next,
+                                peak_after,
+                                "HL2 forward detector / TX peak trace"
                             );
                         }
 
