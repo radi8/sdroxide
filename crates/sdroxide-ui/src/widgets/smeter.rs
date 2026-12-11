@@ -1770,9 +1770,14 @@ fn show_needle(
     // UI may not render an intervening RX frame before the next key-down.
     // The no-signal detector state is the first per-widget indication of the
     // new key-down, so reset stale motion here rather than relying on TX/RX.
-    let reset_on_no_signal = no_signal && !diagnostic.baseline;
-    if reset_on_no_signal {
+    let reset_on_no_signal = no_signal;
+    if no_signal && !diagnostic.baseline {
         diagnostic.remaining = 12;
+    }
+    // Keep the needle pinned to the no-signal target for every frame in this
+    // state. The UI can miss the intervening RX/key-up frames while CW PTT
+    // remains asserted, so a rising-edge-only reset is not sufficient.
+    if reset_on_no_signal {
         ui.data_mut(|d| {
             d.insert_temp(
                 resp.id,
