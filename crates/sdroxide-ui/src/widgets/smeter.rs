@@ -682,7 +682,7 @@ struct Grid {
 /// Which quantity a scale measures. The trace view keys its history on this, so
 /// switching between receive and transmit starts a fresh plot rather than
 /// splicing S-units onto SWR.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScaleKind {
     S,
     Swr,
@@ -1249,6 +1249,14 @@ struct Peak {
     kind: ScaleKind,
 }
 
+/// Short-lived capture of the needle's inputs and animation state around
+/// the appearance of the no-signal TX reading. Stored per widget instance.
+#[derive(Clone, Copy, Default)]
+struct NeedleTxDiagnostic {
+    baseline: bool,
+    remaining: u8,
+}
+
 /// Needle motion: a lightly-damped second-order follower. `vel` is in fractions
 /// of full scale per second.
 #[derive(Clone, Copy)]
@@ -1742,9 +1750,47 @@ fn show_needle(
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
     let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind);
-    // The rail's lit length follows the needle rather than the raw reading, so
-    // the two never disagree mid-swing.
+
+    // Capture the first 12 rendered frames after the TX meter enters its
+    // no-forward-power / no-signal-SWR state. This distinguishes a full-scale
+    // target supplied by reading() from motion retained by the UI animation.
+    let tx_reading = meters.and_then(|m| m.tx.as_ref());
+    let no_signal = tx_reading.is_some_and(|tx| {
+        tx.swr.is_some_and(|swr| swr >= 9.5)
+            && tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05)
+    });
+    let mut diagnostic = ui
+        .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
+        .unwrap_or_default();
+    if no_signal && !diagnostic.baseline {
+        diagnostic.remaining = 12;
+    }
+    diagnostic.baseline = no_signal;
+
+    let previous = ui.data(|d| d.get_temp::<Motion>(resp.id));
     let frac = needle_motion(ui, resp.id, r.frac, r.scale.kind);
+    if diagnostic.remaining > 0 {
+        let current = ui.data(|d| d.get_temp::<Motion>(resp.id));
+        tracing::info!(
+            target: "sdroxide_ui::smeter",
+            frame = 13_u8 - diagnostic.remaining,
+            tx = tx,
+            full_scale_w = ?calibrated_power_full_scale_w,
+            fwd_w = ?tx_reading.and_then(|v| v.fwd_w),
+            swr = ?tx_reading.and_then(|v| v.swr),
+            alc = ?tx_reading.map(|v| v.alc),
+            scale = ?r.scale.kind,
+            target_frac = r.frac,
+            previous_frac = ?previous.map(|v| v.frac),
+            previous_velocity = ?previous.map(|v| v.vel),
+            previous_scale = ?previous.map(|v| v.kind),
+            needle_frac = frac,
+            needle_velocity = ?current.map(|v| v.vel),
+            "S-meter TX key-down needle diagnostic"
+        );
+        diagnostic.remaining -= 1;
+    }
+    ui.data_mut(|d| d.insert_temp(resp.id, diagnostic));
 
     // A wide, shallow arc: the pivot sits far below the short box, so the
     // needle sweeps a broad band across it and the scale's ends dip towards the
