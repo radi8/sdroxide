@@ -3059,7 +3059,7 @@ fn open_hl2_power_diagnostic_log(
     let mut log = BufWriter::new(file);
     if let Err(error) = writeln!(
         log,
-        "unix_ms,sample,raw_fwd,raw_rev,peak_fwd,calibrated_fwd_w,calibrated_peak_fwd_w,calibrated_rev_w,native_fwd_w,native_swr,native_rev_w,published_fwd_w,published_swr,published_rev_w,alc"
+        "unix_ms,sample,keydown_capture,raw_fwd,raw_rev,peak_fwd,calibrated_fwd_w,calibrated_peak_fwd_w,calibrated_rev_w,native_fwd_w,native_swr,native_rev_w,published_fwd_w,published_swr,published_rev_w,alc"
     )
     .and_then(|_| log.flush())
     {
@@ -6174,7 +6174,7 @@ fn engine_thread(
                                 let write_failed = if let Some(log) = engine.hl2_power_log.as_mut() {
                                     writeln!(
                                         log,
-                                        "{unix_ms},{},{raw_fwd:.0},{raw_rev:.0},{detector_peak:?},{calibrated_fwd:?},{calibrated_fwd_peak:?},{calibrated_rfl:?},{:?},{:?},{:?},{fwd_w:?},{swr:?},{rfl_w:?},{alc:.4}",
+                                        "{unix_ms},{},{keydown_capture},{raw_fwd:.0},{raw_rev:.0},{detector_peak:?},{calibrated_fwd:?},{calibrated_fwd_peak:?},{calibrated_rfl:?},{:?},{:?},{:?},{fwd_w:?},{swr:?},{rfl_w:?},{alc:.4}",
                                         engine.hl2_power_log_samples,
                                         tele.fwd_w,
                                         tele.swr,
