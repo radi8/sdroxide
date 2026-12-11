@@ -553,6 +553,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
         fwd_power_raw,
         rev_power_raw,
         fwd_power_peak_raw,
+        transmitting,
         mut tx,
         ctrl,
     } = ctx;
@@ -907,10 +908,12 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             };
                             fwd_ema = Some(next);
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
-                            // Preserve the unaveraged detector maximum for the
-                            // TX power meter. The smoothed value above remains
-                            // the input to the independent SWR calculation.
-                            fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed);
+                            // Preserve the unaveraged detector maximum only
+                            // while keyed. Receive-time ADC glitches must never
+                            // enter the next TX meter interval.
+                            if transmitting.load(Ordering::Relaxed) {
+                                fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed);
+                            }
                             tracing::debug!(
                                 "HL2 FWD EMA: input={} filtered={:.1} stored={}",
                                 raw,
