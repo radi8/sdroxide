@@ -1656,6 +1656,10 @@ impl HpsdrRx {
                 "HPSDR: TX begin at {tx_freq_hz:.0} Hz ({:.0} Hz I/Q)",
                 self.dev.tx_rate_hz
             );
+            // Discard any receive-time peak accumulated before the TX edge.
+            // The peak window is only meaningful for samples received while
+            // the transmitter is keyed.
+            self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
             self.dev.transmitting.store(true, Ordering::Relaxed);
             let _ = self.dev.ctrl.send(Ctrl::TxOn(tx_freq_hz));
         }
