@@ -1775,7 +1775,11 @@ fn show_needle(
         tx.swr.is_some_and(|swr| swr >= 9.5)
             && tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05)
     });
+    // Capture the peak-hold state on both sides of the update. This is
+    // diagnostic-only: it does not alter the marker's state or display logic.
+    let previous_peak = ui.data(|d| d.get_temp::<Peak>(resp.id));
     let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind, tx, no_signal);
+    let current_peak = ui.data(|d| d.get_temp::<Peak>(resp.id));
     let mut diagnostic = ui
         .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
         .unwrap_or_default();
@@ -1819,9 +1823,19 @@ fn show_needle(
             previous_scale = ?previous.map(|v| v.kind),
             previous_tx = ?previous.map(|v| v.tx),
             reset_on_no_signal,
+            peak_suppressed = no_signal,
+            peak_previous_frac = ?previous_peak.map(|v| v.frac),
+            peak_previous_at = ?previous_peak.map(|v| v.at),
+            peak_previous_tx = ?previous_peak.map(|v| v.tx),
+            peak_previous_kind = ?previous_peak.map(|v| v.kind),
+            peak_stored_frac = ?current_peak.map(|v| v.frac),
+            peak_stored_at = ?current_peak.map(|v| v.at),
+            peak_stored_tx = ?current_peak.map(|v| v.tx),
+            peak_stored_kind = ?current_peak.map(|v| v.kind),
+            peak_marker_frac = ?peak,
             needle_frac = frac,
             needle_velocity = ?current.map(|v| v.vel),
-            "S-meter TX key-down needle diagnostic"
+            "S-meter TX key-down needle and peak diagnostic"
         );
         diagnostic.remaining -= 1;
     }
