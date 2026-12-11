@@ -15,22 +15,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use tracing::{debug, info, trace, warn};
 
-/// Append a wall-clock timestamp for the HL2 CW keying timing proof.
-/// This is diagnostic-only and deliberately independent of the TX data path.
-fn log_hl2_cw_timing(event: &str) {
-    let unix_us = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_micros();
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/tmp/sdroxide-hl2-cw-timing.log")
-    {
-        let _ = writeln!(file, "unix_us={unix_us} event={event}");
-    }
-}
-
 use sdroxide_adsb::{AdsbAction, AdsbController};
 use sdroxide_ais::{AisAction, AisController};
 use sdroxide_config::BandStacks;
@@ -72,6 +56,23 @@ use crate::backlog::BacklogGuard;
 use crate::recorder::{Recorder, RecorderFault, RecordingChannels};
 use crate::voice::VoiceKeyer;
 use crate::{Complex32, ControlUpdate, IqSource};
+
+/// Append a wall-clock timestamp for the HL2 CW keying timing proof.
+/// This is diagnostic-only and deliberately independent of the TX data path.
+fn log_hl2_cw_timing(event: &str) {
+    let unix_us = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/sdroxide-hl2-cw-timing.log")
+    {
+        let _ = writeln!(file, "unix_us={unix_us} event={event}");
+    }
+}
+
 
 /// The most waterfall rows an engine will hold for a client that has stopped
 /// collecting them.
