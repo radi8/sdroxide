@@ -1766,8 +1766,19 @@ fn show_needle(
     let mut diagnostic = ui
         .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
         .unwrap_or_default();
-    if no_signal && !diagnostic.baseline {
+    // CW key-up can leave the radio in TX during its hang interval, and the
+    // UI may not render an intervening RX frame before the next key-down.
+    // The no-signal detector state is the first per-widget indication of the
+    // new key-down, so reset stale motion here rather than relying on TX/RX.
+    let reset_on_no_signal = no_signal && !diagnostic.baseline;
+    if reset_on_no_signal {
         diagnostic.remaining = 12;
+        ui.data_mut(|d| {
+            d.insert_temp(
+                resp.id,
+                Motion { frac: r.frac, vel: 0.0, tx, kind: r.scale.kind },
+            );
+        });
     }
     diagnostic.baseline = no_signal;
 
@@ -1789,6 +1800,7 @@ fn show_needle(
             previous_velocity = ?previous.map(|v| v.vel),
             previous_scale = ?previous.map(|v| v.kind),
             previous_tx = ?previous.map(|v| v.tx),
+            reset_on_no_signal,
             needle_frac = frac,
             needle_velocity = ?current.map(|v| v.vel),
             "S-meter TX key-down needle diagnostic"
