@@ -11075,6 +11075,12 @@ impl Engine {
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
                     if down {
+                        // A new RF key-down starts a fresh power-meter response.
+                        // The CW controller can keep the TX session open through
+                        // its idle hang, so the previous element's ballistics
+                        // state must not carry into this one. The display snapshot
+                        // is separate and remains untouched until the key-up path.
+                        self.tx_power_held = None;
                         // Capture the first 12 meter intervals after key-down
                         // at full rate. This is diagnostic only; it does not
                         // alter the TX meter or the key-up display hold.
