@@ -331,6 +331,8 @@ struct Ep6Info {
     ain5: Option<u16>,
     /// Forward-power detector ADC count from status set 1.
     fwd_power_raw: Option<u16>,
+    /// Exact C0..C4 bytes from the status-set-1 frame, retained for diagnostics.
+    fwd_status_cc: Option<[u8; 5]>,
     /// Reverse-power detector ADC count from status set 2.
     rev_power_raw: Option<u16>,
 }
@@ -421,6 +423,7 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
         1 => {
             info.ain5 = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF);
             info.fwd_power_raw = Some(u16::from_be_bytes([cc[3], cc[4]]) & 0x0FFF);
+            info.fwd_status_cc = Some([cc[0], cc[1], cc[2], cc[3], cc[4]]);
         }
         // Set 2: C1/C2 are reverse power on Hermes-Lite 2.
         2 => info.rev_power_raw = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF),
@@ -471,6 +474,7 @@ fn decode_ep6(d: &[u8], out: &mut Vec<f32>) -> Option<Ep6Info> {
         versions: None,
         ain5: None,
         fwd_power_raw: None,
+        fwd_status_cc: None,
         rev_power_raw: None,
     };
     for f in 0..2 {
@@ -904,7 +908,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
                     if hermes_lite {
                         if let Some(raw) = info.fwd_power_raw {
                             let tx_keyed = transmitting.load(Ordering::Relaxed);
-                            let next = match fwd_ema {
+                            let ema_before = fwd_ema;
+                            let peak_before = fwd_power_peak_raw.load(Ordering::Relaxed);
+                            let next = match ema_before {
                                 Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
                                 None => f32::from(raw),
                             };
@@ -913,8 +919,28 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             let peak_after = if tx_keyed {
                                 fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed).max(raw)
                             } else {
-                                fwd_power_peak_raw.load(Ordering::Relaxed)
+                                peak_before
                             };
+                            // Keep this exceptional-event record compact: it captures the
+                            // original status bytes, raw ADC count, EMA transition and peak
+                            // state whenever the detector approaches the top of its range.
+                            // It also records whether the host had marked TX active yet, so
+                            // an RX/TX-boundary transient can be distinguished from RF drive.
+                            if raw >= 1000 || peak_before >= 1000 || peak_after >= 1000 {
+                                tracing::debug!(
+                                    target: "sdroxide_hpsdr::power_keydown_trace",
+                                    ep6_seq = info.seq,
+                                    tx_keyed,
+                                    mox = regs.ptt,
+                                    fwd_status_cc = ?info.fwd_status_cc,
+                                    fwd_adc_raw = raw,
+                                    fwd_ema_before = ema_before,
+                                    fwd_ema_after = next,
+                                    peak_before,
+                                    peak_after,
+                                    "HL2 exceptional forward-detector sample"
+                                );
+                            }
                             tracing::debug!(
                                 target: "sdroxide_hpsdr::power_keydown_trace",
                                 elapsed_us = started.elapsed().as_micros() as u64,
