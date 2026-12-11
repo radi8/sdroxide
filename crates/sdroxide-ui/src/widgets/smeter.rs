@@ -982,6 +982,22 @@ fn reading(meters: Option<&Meters>, calibrated_power_full_scale_w: Option<f32>) 
             None => format!("ALC {:.0}%", tx.alc.clamp(0.0, 1.0) * 100.0),
         };
         return match tx.swr {
+            Some(swr) if tx.fwd_w.is_some_and(|w| w.is_finite() && w <= 0.05) => {
+                // At the leading edge of TX, forward power can still be at
+                // detector baseline while the SWR estimator reports its
+                // no-signal sentinel (10:1). SWR is undefined without
+                // meaningful forward power; do not drive the needle to the
+                // end stop for that transient.
+                Reading {
+                    scale: swr_scale(),
+                    frac: 0.0,
+                    chip: "SWR —".to_string(),
+                    accent: RED(),
+                    right: power,
+                    right_strong: true,
+                    right_alert: false,
+                }
+            }
             Some(swr) => Reading {
                 scale: swr_scale(),
                 frac: swr_frac(swr),
