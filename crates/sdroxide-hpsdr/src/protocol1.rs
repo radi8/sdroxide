@@ -482,6 +482,7 @@ fn decode_ep6(d: &[u8], out: &mut Vec<f32>) -> Option<Ep6Info> {
         fwd_power_raw: None,
         fwd_status_cc: None,
         rev_power_raw: None,
+        rev_status_cc: None,
     };
     for f in 0..2 {
         let frame = &d[8 + f * 512..8 + f * 512 + 512];
