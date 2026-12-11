@@ -3059,7 +3059,7 @@ fn open_hl2_power_diagnostic_log(
     let mut log = BufWriter::new(file);
     if let Err(error) = writeln!(
         log,
-        "unix_ms,sample,raw_fwd,raw_rev,calibrated_fwd_w,calibrated_rev_w,native_fwd_w,native_swr,native_rev_w,published_fwd_w,published_swr,published_rev_w,alc"
+        "unix_ms,sample,raw_fwd,raw_rev,peak_fwd,calibrated_fwd_w,calibrated_peak_fwd_w,calibrated_rev_w,native_fwd_w,native_swr,native_rev_w,published_fwd_w,published_swr,published_rev_w,alc"
     )
     .and_then(|_| log.flush())
     {
@@ -3079,9 +3079,13 @@ struct Engine {
     /// detector readings independently while transmitting.
     power_meter: PowerMeterCalibration,
     /// Disposable TX diagnostic log, enabled only when a detector calibration
-    /// table is configured. Rows are written sparsely on the meter tick.
+    /// table is configured. Rows are written sparsely on the meter tick, with
+    /// a short high-resolution capture after each CW key-down.
     hl2_power_log: Option<BufWriter<File>>,
     hl2_power_log_samples: u64,
+    /// Meter ticks still to capture after a CW key-down, to expose brief
+    /// detector/peak transients without making the normal log large.
+    hl2_power_log_keydown_samples: u8,
     /// Where the centre has been, newest last, for a front end whose samples
     /// arrive later than the command that moved them
     /// ([`IqSource::stream_delay_s`]).
@@ -5060,6 +5064,7 @@ fn engine_thread(
             &radio_cfg.hpsdr.power_meter,
         ),
         hl2_power_log_samples: 0,
+        hl2_power_log_keydown_samples: 0,
         analyzer,
         event_tx,
         main,
@@ -6158,7 +6163,10 @@ fn engine_thread(
                         if let Some((raw_fwd, raw_rev)) = detector_readings {
                             engine.hl2_power_log_samples =
                                 engine.hl2_power_log_samples.saturating_add(1);
-                            if engine.hl2_power_log_samples % HPSDR_POWER_DIAGNOSTIC_EVERY == 0 {
+                            let keydown_capture = engine.hl2_power_log_keydown_samples > 0;
+                            if keydown_capture
+                                || engine.hl2_power_log_samples % HPSDR_POWER_DIAGNOSTIC_EVERY == 0
+                            {
                                 let unix_ms = SystemTime::now()
                                     .duration_since(SystemTime::UNIX_EPOCH)
                                     .map(|d| d.as_millis())
@@ -6166,7 +6174,7 @@ fn engine_thread(
                                 let write_failed = if let Some(log) = engine.hl2_power_log.as_mut() {
                                     writeln!(
                                         log,
-                                        "{unix_ms},{},{raw_fwd:.0},{raw_rev:.0},{calibrated_fwd:?},{calibrated_rfl:?},{:?},{:?},{:?},{fwd_w:?},{swr:?},{rfl_w:?},{alc:.4}",
+                                        "{unix_ms},{},{raw_fwd:.0},{raw_rev:.0},{detector_peak:?},{calibrated_fwd:?},{calibrated_fwd_peak:?},{calibrated_rfl:?},{:?},{:?},{:?},{fwd_w:?},{swr:?},{rfl_w:?},{alc:.4}",
                                         engine.hl2_power_log_samples,
                                         tele.fwd_w,
                                         tele.swr,
@@ -6177,6 +6185,10 @@ fn engine_thread(
                                 } else {
                                     false
                                 };
+                                if keydown_capture {
+                                    engine.hl2_power_log_keydown_samples =
+                                        engine.hl2_power_log_keydown_samples.saturating_sub(1);
+                                }
                                 if write_failed {
                                     engine.hl2_power_log = None;
                                     warn!("HPSDR power diagnostic log write failed; logging disabled");
@@ -11063,6 +11075,10 @@ impl Engine {
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
                     if down {
+                        // Capture the first 12 meter intervals after key-down
+                        // at full rate. This is diagnostic only; it does not
+                        // alter the TX meter or the key-up display hold.
+                        self.hl2_power_log_keydown_samples = 12;
                         // A new element supersedes the previous key-up sample.
                         self.tx_display_key_snapshot = None;
                     } else if self.tx_active {
