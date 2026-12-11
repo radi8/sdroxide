@@ -25,6 +25,7 @@
 //! protocol docs; verify against hardware before trusting on-air behavior.
 
 use std::collections::VecDeque;
+use std::io::{BufWriter, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -335,6 +336,8 @@ struct Ep6Info {
     fwd_status_cc: Option<[u8; 5]>,
     /// Reverse-power detector ADC count from status set 2.
     rev_power_raw: Option<u16>,
+    /// Exact C&C bytes from status set 2, retained for diagnostics.
+    rev_status_cc: Option<[u8; 5]>,
 }
 
 /// Rate limiter for the two Hermes-Lite transmit faults worth shouting about.
@@ -426,7 +429,10 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
             info.fwd_status_cc = Some([cc[0], cc[1], cc[2], cc[3], cc[4]]);
         }
         // Set 2: C1/C2 are reverse power on Hermes-Lite 2.
-        2 => info.rev_power_raw = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF),
+        2 => {
+            info.rev_power_raw = Some(u16::from_be_bytes([cc[1], cc[2]]) & 0x0FFF);
+            info.rev_status_cc = Some([cc[0], cc[1], cc[2], cc[3], cc[4]]);
+        }
         _ => {}
     }
 }
@@ -704,6 +710,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
     let mut tx_diag_first_non_saturated_ms: Option<u64> = None;
     let mut tx_diag_stable_count = 0u8;
     let mut tx_diag_three_stable_ms: Option<u64> = None;
+    // Dedicated short capture, separate from the general radio console log.
+    let mut tx_capture_log: Option<BufWriter<std::fs::File>> = None;
+    let mut tx_capture_session = 0u64;
 
     loop {
         stats.on_loop(Instant::now());
@@ -933,7 +942,25 @@ pub(crate) fn run(ctx: ThreadCtx) {
 
                             if tx_keyed {
                                 let now = Instant::now();
-                                let tx_started = *tx_diag_started.get_or_insert(now);
+                                if tx_diag_started.is_none() {
+                                    tx_diag_started = Some(now);
+                                    tx_capture_session += 1;
+                                    if tx_capture_log.is_none() {
+                                        match std::fs::File::create("/tmp/sdroxide-hl2-keydown.log") {
+                                            Ok(file) => {
+                                                let mut log = BufWriter::new(file);
+                                                let _ = writeln!(log, "session,elapsed_us,ep6_seq,channel,raw,status_cc,ema_before,ema_after,peak_before,peak_after,tx_keyed,mox");
+                                                tx_capture_log = Some(log);
+                                            }
+                                            Err(e) => tracing::warn!("HL2 key-down capture: cannot create /tmp/sdroxide-hl2-keydown.log: {e}"),
+                                        }
+                                    }
+                                    if let Some(log) = tx_capture_log.as_mut() {
+                                        let _ = writeln!(log, "SESSION,{tx_capture_session},TX detector capture started");
+                                        let _ = log.flush();
+                                    }
+                                }
+                                let tx_started = tx_diag_started.expect("TX diagnostic start initialized");
                                 tx_diag_forward_samples += 1;
                                 if raw >= 4000 {
                                     tx_diag_forward_saturated += 1;
@@ -959,6 +986,10 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                 if let Some(run_started) = tx_diag_forward_sat_run_started.take() {
                                     tx_diag_forward_sat_run_max =
                                         tx_diag_forward_sat_run_max.max(run_started.elapsed());
+                                }
+                                if let Some(log) = tx_capture_log.as_mut() {
+                                    let _ = writeln!(log, "SESSION,{tx_capture_session},TX ended after {} ms", tx_started.elapsed().as_millis());
+                                    let _ = log.flush();
                                 }
                                 tracing::info!(
                                     target: "sdroxide_hpsdr::power_keydown_trace",
@@ -994,6 +1025,21 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             } else {
                                 peak_before
                             };
+                            if tx_keyed {
+                                let elapsed_us = tx_diag_started
+                                    .map(|t| t.elapsed().as_micros() as u64)
+                                    .unwrap_or(u64::MAX);
+                                if elapsed_us <= 300_000 {
+                                    if let Some(log) = tx_capture_log.as_mut() {
+                                        let _ = writeln!(
+                                            log,
+                                            "{tx_capture_session},{elapsed_us},{},FWD,{raw},{:?},{:?},{next:.2},{peak_before},{peak_after},true,{}",
+                                            info.seq, info.fwd_status_cc, ema_before, regs.ptt
+                                        );
+                                        let _ = log.flush();
+                                    }
+                                }
+                            }
                             // Keep this exceptional-event record compact: it captures the
                             // original status bytes, raw ADC count, EMA transition and peak
                             // state whenever the detector approaches the top of its range.
@@ -1064,18 +1110,33 @@ pub(crate) fn run(ctx: ThreadCtx) {
                         }
 
                         if let Some(raw) = info.rev_power_raw {
-                            if transmitting.load(Ordering::Relaxed)
-                                && tx_diag_started.is_some()
-                                && raw >= 4000
-                            {
+                            let tx_keyed = transmitting.load(Ordering::Relaxed);
+                            if tx_keyed && tx_diag_started.is_some() && raw >= 4000 {
                                 tx_diag_reverse_saturated += 1;
                             }
-                            let next = match rev_ema {
+                            let ema_before = rev_ema;
+                            let next = match ema_before {
                                 Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
                                 None => f32::from(raw),
                             };
                             rev_ema = Some(next);
                             rev_power_raw.store(next.round() as u16, Ordering::Relaxed);
+                            if tx_keyed {
+                                if let Some(tx_started) = tx_diag_started {
+                                    let elapsed_us = tx_started.elapsed().as_micros() as u64;
+                                    if elapsed_us <= 300_000 {
+                                        if let Some(log) = tx_capture_log.as_mut() {
+                                            let peak_now = fwd_power_peak_raw.load(Ordering::Relaxed);
+                                            let _ = writeln!(
+                                                log,
+                                                "{tx_capture_session},{elapsed_us},{},REV,{raw},{:?},{:?},{next:.2},{peak_now},{peak_now},true,{}",
+                                                info.seq, info.rev_status_cc, ema_before, regs.ptt
+                                            );
+                                            let _ = log.flush();
+                                        }
+                                    }
+                                }
+                            }
                             tracing::debug!(
                                 "HL2 REV EMA: input={} filtered={:.1} stored={}",
                                 raw,
@@ -1327,6 +1388,7 @@ mod tests {
             ain5: None,
             fwd_power_raw: None,
             rev_power_raw: None,
+            rev_status_cc: None,
         };
         // Status set 0, PTT closed, ADC overloaded, versions in C2..C4.
         decode_ep6_status(&[0x01, 0x01, 0x11, 0x22, 0x33], &mut info);
@@ -1345,6 +1407,7 @@ mod tests {
             ain5: None,
             fwd_power_raw: None,
             rev_power_raw: None,
+            rev_status_cc: None,
         };
         // Set 2 (power/voltage): not versions, and not the temperature either.
         decode_ep6_status(&[0x10, 0xFF, 0xFF, 0xFF, 0xFF], &mut other);
@@ -1368,6 +1431,7 @@ mod tests {
             ain5: None,
             fwd_power_raw: None,
             rev_power_raw: None,
+            rev_status_cc: None,
         };
         decode_ep6_status(&cc, &mut info);
         assert_eq!(info.ain5, Some(0x078B));
@@ -1395,6 +1459,7 @@ mod tests {
             ain5: None,
             fwd_power_raw: None,
             rev_power_raw: None,
+            rev_status_cc: None,
         };
         decode_ep6_status(&[0x00, 0x01, 0x02, 0x03, 0x04], &mut info);
         assert!(info.ain5.is_none());
