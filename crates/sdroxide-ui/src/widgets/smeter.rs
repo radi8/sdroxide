@@ -1246,6 +1246,7 @@ fn header(p: &Painter, rect: Rect, r: &Reading, k: f32) -> Rect {
 struct Peak {
     frac: f32,
     at: f64,
+    tx: bool,
     kind: ScaleKind,
 }
 
@@ -1326,7 +1327,7 @@ fn animate(ui: &Ui) {
 
 /// The decaying peak marker for `frac` — held briefly at the maximum, then
 /// falling back until the live reading catches up. `None` once it has.
-fn peak_hold(ui: &Ui, id: Id, frac: f32, kind: ScaleKind) -> Option<f32> {
+fn peak_hold(ui: &Ui, id: Id, frac: f32, kind: ScaleKind, tx: bool, suppress: bool) -> Option<f32> {
     /// Seconds the marker sits still before it starts falling.
     const HOLD: f64 = 0.7;
     /// How fast it falls afterwards, in fractions of full scale per second.
@@ -1335,9 +1336,16 @@ fn peak_hold(ui: &Ui, id: Id, frac: f32, kind: ScaleKind) -> Option<f32> {
     let now = ui.input(|i| i.time);
     let shown = |p: Peak| p.frac - FALL * (now - p.at - HOLD).max(0.0) as f32;
     let prev = ui.data(|d| d.get_temp::<Peak>(id));
+    if suppress || prev.is_some_and(|p| p.tx != tx || p.kind != kind) {
+        // A peak from RX, a previous TX interval, or a different scale must
+        // never carry into this measurement. In particular, the TX no-signal
+        // sentinel is not a real peak and clears any retained full-scale mark.
+        ui.data_mut(|d| d.insert_temp(id, Peak { frac, at: now, tx, kind }));
+        return None;
+    }
     let peak = match prev {
-        Some(p) if p.kind == kind && shown(p) > frac => p,
-        _ => Peak { frac, at: now, kind },
+        Some(p) if shown(p) > frac => p,
+        _ => Peak { frac, at: now, tx, kind },
     };
     ui.data_mut(|d| d.insert_temp(id, peak));
     let showing = shown(peak) > frac + 0.01;
@@ -1598,7 +1606,12 @@ fn show_bar(
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
-    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind);
+    let tx_reading = meters.and_then(|m| m.tx.as_ref());
+    let no_signal = tx_reading.is_some_and(|tx| {
+        tx.swr.is_some_and(|swr| swr >= 9.5)
+            && tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05)
+    });
+    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind, tx.is_some(), no_signal);
 
     let inset = (rect.width() - 12.0 * k) * (1.0 - span) * 0.5;
     let left = rect.left() + 6.0 * k + inset;
@@ -1753,7 +1766,6 @@ fn show_needle(
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
-    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind);
 
     // Capture the first 12 rendered frames after the TX meter enters its
     // no-forward-power / no-signal-SWR state. This distinguishes a full-scale
@@ -1763,6 +1775,7 @@ fn show_needle(
         tx.swr.is_some_and(|swr| swr >= 9.5)
             && tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05)
     });
+    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind, tx, no_signal);
     let mut diagnostic = ui
         .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
         .unwrap_or_default();
