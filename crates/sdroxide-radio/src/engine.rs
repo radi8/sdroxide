@@ -6194,7 +6194,12 @@ fn engine_thread(
                             rev_detector: detector_readings.map(|(_, rev)| rev),
                         };
                         engine.tx_display_held = Some((tx_meters, now));
-                        tx_meters
+                        // A straight key's RF stops at key-up, even though the
+                        // CW controller keeps the TX session open for its idle
+                        // hang. Keep the last keyed reading on the display for
+                        // that interval; a subsequent key-down clears the
+                        // snapshot and immediately resumes live metering.
+                        engine.tx_display_key_snapshot.unwrap_or(tx_meters)
                     }),
                     stereo: false,
                     tone: None,
