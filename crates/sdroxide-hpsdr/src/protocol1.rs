@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::io::{BufWriter, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::net::{
     Ctrl, MAX_FILL_DATAGRAMS, RxMsg, RxStats, SeqTracker, ThreadCtx, board_has_lna_gain,
@@ -40,6 +40,23 @@ use sdroxide_types::HpsdrOcPlan;
 use sdroxide_types::{HpsdrFilterBoard, hpsdr_alex_oc as alex_oc, hpsdr_n2adr_oc as n2adr_oc};
 
 const PORT: u16 = 1024;
+
+/// Append a wall-clock marker to the CW timing proof, allowing the PTT/MOX
+/// hand-off to be compared with UI, engine and detector timestamps.
+fn log_hl2_cw_timing(event: &str) {
+    let unix_us = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/sdroxide-hl2-cw-timing.log")
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "unix_us={unix_us} event={event}");
+    }
+}
 
 /// Exponential moving-average coefficient for HL2 forward/reverse detector
 /// readings. 0.10 gives strong smoothing while still following real changes.
@@ -811,12 +828,14 @@ pub(crate) fn run(ctx: ThreadCtx) {
                     }
                 }
                 Ctrl::TxOn(hz) => {
+                    log_hl2_cw_timing("HPSDR_MOX_ON");
                     regs.tx_freq = hz.max(0.0) as u32;
                     regs.ptt = true;
                     rot.urge(Slot::TxFreq);
                     tracing::info!("HPSDR P1: MOX on, TX NCO {} Hz", regs.tx_freq);
                 }
                 Ctrl::TxOff => {
+                    log_hl2_cw_timing("HPSDR_MOX_OFF");
                     regs.ptt = false;
                     // Drop whatever the modulator left queued: it belongs to the
                     // transmission that just ended, and playing it out at the
@@ -950,14 +969,15 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                         match std::fs::File::create("/tmp/sdroxide-hl2-keydown.log") {
                                             Ok(file) => {
                                                 let mut log = BufWriter::new(file);
-                                                let _ = writeln!(log, "HL2 TX key-down detector capture; first 300 ms of each TX; times are relative to first forward sample");
+                                                let _ = writeln!(log, "HL2 TX key-down detector capture; first 300 ms of each TX; elapsed_us is relative to first forward sample; unix_us is wall-clock time");
                                                 tx_capture_log = Some(log);
                                             }
                                             Err(e) => tracing::warn!("HL2 key-down capture: cannot create /tmp/sdroxide-hl2-keydown.log: {e}"),
                                         }
                                     }
                                     if let Some(log) = tx_capture_log.as_mut() {
-                                        let _ = writeln!(log, "\n=== TX SESSION {tx_capture_session} START ===");
+                                        let epoch_us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+                                        let _ = writeln!(log, "\n=== TX SESSION {tx_capture_session} START unix_us={epoch_us} ===");
                                         let _ = log.flush();
                                     }
                                 }
@@ -1032,9 +1052,10 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                     .unwrap_or(u64::MAX);
                                 if elapsed_us <= 300_000 {
                                     if let Some(log) = tx_capture_log.as_mut() {
+                                        let unix_us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
                                         let _ = writeln!(
                                             log,
-                                            "FWD elapsed_us={elapsed_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} peak_before={peak_before} peak_after={peak_after} tx_keyed=true mox={}",
+                                            "FWD elapsed_us={elapsed_us} unix_us={unix_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} peak_before={peak_before} peak_after={peak_after} tx_keyed=true mox={}",
                                             info.seq, info.fwd_status_cc, ema_before, regs.ptt
                                         );
                                         let _ = log.flush();
@@ -1128,9 +1149,10 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                     if elapsed_us <= 300_000 {
                                         if let Some(log) = tx_capture_log.as_mut() {
                                             let peak_now = fwd_power_peak_raw.load(Ordering::Relaxed);
+                                            let unix_us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
                                             let _ = writeln!(
                                                 log,
-                                                "REV elapsed_us={elapsed_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} fwd_ema_now={:?} peak_now={peak_now} tx_keyed=true mox={}",
+                                                "REV elapsed_us={elapsed_us} unix_us={unix_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} fwd_ema_now={:?} peak_now={peak_now} tx_keyed=true mox={}",
                                                 info.seq, info.rev_status_cc, ema_before, fwd_ema, regs.ptt
                                             );
                                             let _ = log.flush();
