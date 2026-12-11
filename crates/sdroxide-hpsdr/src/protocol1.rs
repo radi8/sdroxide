@@ -692,6 +692,19 @@ pub(crate) fn run(ctx: ThreadCtx) {
     let mut high_run_started: Option<Instant> = None;
     let mut high_run_max = Duration::ZERO;
 
+    // Measure HL2 detector saturation and settling over each host-keyed TX
+    // interval. The start timestamp is the first forward-detector sample
+    // observed while TX is active (not the exact PTT edge).
+    let mut tx_diag_started: Option<Instant> = None;
+    let mut tx_diag_forward_samples = 0u64;
+    let mut tx_diag_forward_saturated = 0u64;
+    let mut tx_diag_reverse_saturated = 0u64;
+    let mut tx_diag_forward_sat_run_started: Option<Instant> = None;
+    let mut tx_diag_forward_sat_run_max = Duration::ZERO;
+    let mut tx_diag_first_non_saturated_ms: Option<u64> = None;
+    let mut tx_diag_stable_count = 0u8;
+    let mut tx_diag_three_stable_ms: Option<u64> = None;
+
     loop {
         stats.on_loop(Instant::now());
         // 1) Control messages.
@@ -917,6 +930,57 @@ pub(crate) fn run(ctx: ThreadCtx) {
                     if hermes_lite {
                         if let Some(raw) = info.fwd_power_raw {
                             let tx_keyed = transmitting.load(Ordering::Relaxed);
+
+                            if tx_keyed {
+                                let now = Instant::now();
+                                let tx_started = *tx_diag_started.get_or_insert(now);
+                                tx_diag_forward_samples += 1;
+                                if raw >= 4000 {
+                                    tx_diag_forward_saturated += 1;
+                                    if tx_diag_forward_sat_run_started.is_none() {
+                                        tx_diag_forward_sat_run_started = Some(now);
+                                    }
+                                    tx_diag_stable_count = 0;
+                                } else {
+                                    if let Some(run_started) = tx_diag_forward_sat_run_started.take() {
+                                        tx_diag_forward_sat_run_max =
+                                            tx_diag_forward_sat_run_max.max(run_started.elapsed());
+                                    }
+                                    let elapsed_ms = tx_started.elapsed().as_millis() as u64;
+                                    if tx_diag_first_non_saturated_ms.is_none() {
+                                        tx_diag_first_non_saturated_ms = Some(elapsed_ms);
+                                    }
+                                    tx_diag_stable_count = tx_diag_stable_count.saturating_add(1);
+                                    if tx_diag_stable_count >= 3 && tx_diag_three_stable_ms.is_none() {
+                                        tx_diag_three_stable_ms = Some(elapsed_ms);
+                                    }
+                                }
+                            } else if let Some(tx_started) = tx_diag_started.take() {
+                                if let Some(run_started) = tx_diag_forward_sat_run_started.take() {
+                                    tx_diag_forward_sat_run_max =
+                                        tx_diag_forward_sat_run_max.max(run_started.elapsed());
+                                }
+                                tracing::info!(
+                                    target: "sdroxide_hpsdr::power_keydown_trace",
+                                    tx_duration_ms = tx_started.elapsed().as_millis() as u64,
+                                    forward_samples = tx_diag_forward_samples,
+                                    forward_saturated_samples = tx_diag_forward_saturated,
+                                    reverse_saturated_samples = tx_diag_reverse_saturated,
+                                    longest_forward_saturation_ms =
+                                        tx_diag_forward_sat_run_max.as_millis() as u64,
+                                    first_non_saturated_forward_ms = tx_diag_first_non_saturated_ms,
+                                    three_consecutive_non_saturated_forward_ms =
+                                        tx_diag_three_stable_ms,
+                                    "HL2 TX detector saturation and settling summary"
+                                );
+                                tx_diag_forward_samples = 0;
+                                tx_diag_forward_saturated = 0;
+                                tx_diag_reverse_saturated = 0;
+                                tx_diag_forward_sat_run_max = Duration::ZERO;
+                                tx_diag_first_non_saturated_ms = None;
+                                tx_diag_stable_count = 0;
+                                tx_diag_three_stable_ms = None;
+                            }
                             let ema_before = fwd_ema;
                             let peak_before = fwd_power_peak_raw.load(Ordering::Relaxed);
                             let next = match ema_before {
@@ -1000,6 +1064,12 @@ pub(crate) fn run(ctx: ThreadCtx) {
                         }
 
                         if let Some(raw) = info.rev_power_raw {
+                            if transmitting.load(Ordering::Relaxed)
+                                && tx_diag_started.is_some()
+                                && raw >= 4000
+                            {
+                                tx_diag_reverse_saturated += 1;
+                            }
                             let next = match rev_ema {
                                 Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
                                 None => f32::from(raw),
