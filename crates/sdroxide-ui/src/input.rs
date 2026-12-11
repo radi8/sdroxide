@@ -17,6 +17,25 @@ use sdroxide_types::{
 
 use crate::view::ViewState;
 
+/// Append a wall-clock timestamp for the HL2 CW keying timing proof.
+/// Kept in a separate file so the UI and radio-engine events can be compared
+/// with the detector samples recorded by the HPSDR thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn log_hl2_cw_timing(event: &str, binding: usize) {
+    let unix_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/sdroxide-hl2-cw-timing.log")
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "unix_us={unix_us} event={event} binding={binding}");
+    }
+}
+
 /// Gap after which a control counts as newly grabbed, so acceleration starts
 /// from rest instead of inheriting the last burst's rate.
 const ACCEL_IDLE_S: f64 = 0.2;
@@ -1026,6 +1045,9 @@ impl InputRuntime {
         }
         if action == Action::Ptt {
             tracing::info!(binding = ix, down, ?mode, "MIDI PTT");
+            log_hl2_cw_timing(if down { "MIDI_PTT_DOWN" } else { "MIDI_PTT_UP" }, ix);
+        } else if action == Action::CwStraight {
+            log_hl2_cw_timing(if down { "MIDI_CW_KEY_DOWN" } else { "MIDI_CW_KEY_UP" }, ix);
         }
         let sample = if down { ActionInput::Press } else { ActionInput::Release };
         apply_action(action, sample, mode, state, ui, cmds);
