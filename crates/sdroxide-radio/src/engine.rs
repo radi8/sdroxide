@@ -6124,6 +6124,15 @@ fn engine_thread(
                             .and_then(|peak| engine.power_meter.power_w_at(peak));
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
+                        tracing::debug!(
+                            target: "sdroxide_hpsdr::power_keydown_trace",
+                            raw_fwd = ?detector_readings.map(|(fwd, _)| fwd),
+                            detector_peak = ?detector_peak,
+                            calibrated_fwd = ?calibrated_fwd,
+                            calibrated_fwd_peak = ?calibrated_fwd_peak,
+                            native_fwd = ?tele.fwd_w,
+                            "HL2 forward power values entering TX meter selection"
+                        );
                         let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
                             tele.fwd_w.or(calibrated_fwd_peak).or(calibrated_fwd),
                             tele.swr,
