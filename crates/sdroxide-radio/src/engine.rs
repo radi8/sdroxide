@@ -10,10 +10,26 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use tracing::{debug, info, trace, warn};
+
+/// Append a wall-clock timestamp for the HL2 CW keying timing proof.
+/// This is diagnostic-only and deliberately independent of the TX data path.
+fn log_hl2_cw_timing(event: &str) {
+    let unix_us = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros();
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/sdroxide-hl2-cw-timing.log")
+    {
+        let _ = writeln!(file, "unix_us={unix_us} event={event}");
+    }
+}
 
 use sdroxide_adsb::{AdsbAction, AdsbController};
 use sdroxide_ais::{AisAction, AisController};
@@ -10216,7 +10232,10 @@ impl Engine {
             SetXit { enabled, hz } => self.state.xit = sdroxide_types::OffsetState { enabled, hz },
             SetRepeater(r) => self.set_repeater(r.clamped()),
             ToneBurst => self.fire_tone_burst(),
-            SetPtt(on) => self.set_ptt(on),
+            SetPtt(on) => {
+                log_hl2_cw_timing(if on { "ENGINE_PTT_ON" } else { "ENGINE_PTT_OFF" });
+                self.set_ptt(on);
+            }
             SetTune(on) => {
                 // The external ATU owns the transmitter until its request ends.
                 // Ignore operator TUNE key-downs, but always permit key-up.
@@ -11080,6 +11099,7 @@ impl Engine {
                 }
             }
             CwKey(down) => {
+                log_hl2_cw_timing(if down { "ENGINE_CW_KEY_DOWN" } else { "ENGINE_CW_KEY_UP" });
                 // The external ATU owns the transmitter.
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
