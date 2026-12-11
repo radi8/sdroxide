@@ -597,7 +597,7 @@ const RDS_RETUNE_HZ: f64 = 50_000.0;
 
 /// Keep the transmit meter visible briefly after unkeying, so the last
 /// reading remains available while the operator releases the PTT or key.
-const TX_DISPLAY_HOLD: Duration = Duration::from_millis(750);
+const TX_DISPLAY_HOLD: Duration = Duration::from_millis(500);
 
 pub struct EngineHandles {
     pub cmd_tx: Sender<Command>,
@@ -3731,6 +3731,10 @@ struct Engine {
     /// Last published TX meter values and their timestamp. This is display
     /// state only; it does not feed back into power ballistics or protection.
     tx_display_held: Option<(TxMeters, Instant)>,
+    /// The last TX meter sample at CW key-up. The keyer can keep the TX session
+    /// open through its idle hang after RF has stopped, during which the live
+    /// detector reading decays. Preserve the key-up reading for the post-TX hold.
+    tx_display_key_snapshot: Option<TxMeters>,
     /// Dial the RDS decoder was last reading, so a retune can be told from the
     /// endless small offset changes this engine makes for its own reasons
     /// (centre moves, satellite Doppler). See [`RDS_RETUNE_HZ`].
@@ -5271,6 +5275,7 @@ fn engine_thread(
         meter_held: None,
         tx_power_held: None,
         tx_display_held: None,
+        tx_display_key_snapshot: None,
         rds_dial_hz: 0.0,
         drm_dial_hz: 0.0,
         hd_dial_hz: 0.0,
@@ -6206,17 +6211,17 @@ fn engine_thread(
                 // Do not carry a previous over's power filter state into the
                 // next transmission. TX display hold is a separate later stage.
                 engine.tx_power_held = None;
-                // Keep the last TX meter values visible briefly after unkeying.
-                // The timestamp is from the last active TX sample, not refreshed
-                // during receive, so the hold expires after a fixed interval.
-                let held_tx = engine.tx_display_held.and_then(|(tx, at)| {
-                    if now.duration_since(at) <= TX_DISPLAY_HOLD {
-                        Some(tx)
-                    } else {
-                        engine.tx_display_held = None;
-                        None
-                    }
-                });
+                // A CW keyer can keep the TX session alive through its idle hang
+                // after RF has stopped. Prefer the power reading captured at
+                // key-up over the later detector baseline, and start the display
+                // hold when the TX session actually ends.
+                let held = tx_display_hold(
+                    engine.tx_display_key_snapshot.take(),
+                    engine.tx_display_held,
+                    now,
+                );
+                engine.tx_display_held = held;
+                let held_tx = held.map(|(tx, _)| tx);
                 // Not transmitting: both SWR counters belong to an over, so they
                 // reset here. Doing it on every receive sample rather than at
                 // one un-key site means no path out of transmit can leave a
@@ -11052,6 +11057,15 @@ impl Engine {
                 // The external ATU owns the transmitter.
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
+                    if down {
+                        // A new element supersedes the previous key-up sample.
+                        self.tx_display_key_snapshot = None;
+                    } else if self.tx_active {
+                        // Capture before the keyer's idle hang lets the live
+                        // detector reading fall towards its no-RF baseline.
+                        self.tx_display_key_snapshot =
+                            self.tx_display_held.map(|(tx, _)| tx);
+                    }
                     if let Some(d) = self.digi.as_mut() {
                         d.key_down(down);
                     }
@@ -15574,6 +15588,10 @@ impl Engine {
             return;
         }
         self.rig_tx = on;
+        if on {
+            self.tx_display_held = None;
+            self.tx_display_key_snapshot = None;
+        }
         self.state.tx.external_ptt = on;
         info!(
             "the radio is {} under {how}",
@@ -20131,6 +20149,8 @@ impl Engine {
                     // out, so even a short over starts corrected.
                     self.update_sat_tx_nco();
                     self.tx_active = true;
+                    self.tx_display_held = None;
+                    self.tx_display_key_snapshot = None;
                     // From here to the unkey below, the receive read at the top
                     // of this loop is skipped for a half-duplex source. A
                     // receiver that is not the transmitter keeps streaming into
@@ -24569,6 +24589,21 @@ fn tx_power_ballistics(held: f32, measured: f32, dt: Duration) -> f32 {
     held + k * (measured - held)
 }
 
+/// Select the TX reading to retain after unkeying. A key-up snapshot takes
+/// precedence over the last meter tick, because a CW controller's idle hang
+/// can outlast the RF and let the live power reading decay before TX ends.
+fn tx_display_hold(
+    key_snapshot: Option<TxMeters>,
+    last: Option<(TxMeters, Instant)>,
+    now: Instant,
+) -> Option<(TxMeters, Instant)> {
+    if let Some(tx) = key_snapshot {
+        Some((tx, now))
+    } else {
+        last.filter(|(_, at)| now.duration_since(*at) <= TX_DISPLAY_HOLD)
+    }
+}
+
 /// An S-meter's ballistics on this engine's own measurement: up quickly, so
 /// a signal coming in shows at once, and back down slowly, as a rig's meter
 /// does, rather than following every block. The demodulator's power average
@@ -24613,6 +24648,46 @@ mod tx_power_ballistics_tests {
             shown = tx_power_ballistics(shown, 100.0, Duration::from_millis(33));
         }
         assert!((shown - 100.0).abs() < 0.1);
+    }
+}
+
+#[cfg(test)]
+mod tx_display_hold_tests {
+    use super::{tx_display_hold, TX_DISPLAY_HOLD};
+    use sdroxide_types::TxMeters;
+    use std::time::{Duration, Instant};
+
+    fn sample(forward_w: f32) -> TxMeters {
+        TxMeters {
+            fwd_w: Some(forward_w),
+            swr: Some(1.0),
+            alc: 0.5,
+            po: None,
+            rfl_w: None,
+            fwd_detector: None,
+            rev_detector: None,
+        }
+    }
+
+    #[test]
+    fn key_up_snapshot_replaces_the_decayed_final_meter_sample() {
+        let now = Instant::now();
+        let key_up = sample(100.0);
+        let decayed = Some((sample(25.0), now - Duration::from_secs(1)));
+
+        assert_eq!(tx_display_hold(Some(key_up), decayed, now), Some((key_up, now)));
+    }
+
+    #[test]
+    fn ordinary_tx_hold_expires_after_half_a_second() {
+        let now = Instant::now();
+        let last = Some((sample(100.0), now));
+
+        assert!(tx_display_hold(None, last, now + TX_DISPLAY_HOLD).is_some());
+        assert!(
+            tx_display_hold(None, last, now + TX_DISPLAY_HOLD + Duration::from_millis(1))
+                .is_none()
+        );
     }
 }
 
