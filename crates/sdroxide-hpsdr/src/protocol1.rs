@@ -949,14 +949,14 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                         match std::fs::File::create("/tmp/sdroxide-hl2-keydown.log") {
                                             Ok(file) => {
                                                 let mut log = BufWriter::new(file);
-                                                let _ = writeln!(log, "session,elapsed_us,ep6_seq,channel,raw,status_cc,ema_before,ema_after,peak_before,peak_after,tx_keyed,mox");
+                                                let _ = writeln!(log, "HL2 TX key-down detector capture; first 300 ms of each TX; times are relative to first forward sample");
                                                 tx_capture_log = Some(log);
                                             }
                                             Err(e) => tracing::warn!("HL2 key-down capture: cannot create /tmp/sdroxide-hl2-keydown.log: {e}"),
                                         }
                                     }
                                     if let Some(log) = tx_capture_log.as_mut() {
-                                        let _ = writeln!(log, "SESSION,{tx_capture_session},TX detector capture started");
+                                        let _ = writeln!(log, "\n=== TX SESSION {tx_capture_session} START ===");
                                         let _ = log.flush();
                                     }
                                 }
@@ -988,7 +988,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                         tx_diag_forward_sat_run_max.max(run_started.elapsed());
                                 }
                                 if let Some(log) = tx_capture_log.as_mut() {
-                                    let _ = writeln!(log, "SESSION,{tx_capture_session},TX ended after {} ms", tx_started.elapsed().as_millis());
+                                    let _ = writeln!(log, "=== TX SESSION {tx_capture_session} END; duration_ms={} ===", tx_started.elapsed().as_millis());
                                     let _ = log.flush();
                                 }
                                 tracing::info!(
@@ -1033,7 +1033,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                     if let Some(log) = tx_capture_log.as_mut() {
                                         let _ = writeln!(
                                             log,
-                                            "{tx_capture_session},{elapsed_us},{},FWD,{raw},{:?},{:?},{next:.2},{peak_before},{peak_after},true,{}",
+                                            "FWD elapsed_us={elapsed_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} peak_before={peak_before} peak_after={peak_after} tx_keyed=true mox={}",
                                             info.seq, info.fwd_status_cc, ema_before, regs.ptt
                                         );
                                         let _ = log.flush();
@@ -1129,8 +1129,8 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                             let peak_now = fwd_power_peak_raw.load(Ordering::Relaxed);
                                             let _ = writeln!(
                                                 log,
-                                                "{tx_capture_session},{elapsed_us},{},REV,{raw},{:?},{:?},{next:.2},{peak_now},{peak_now},true,{}",
-                                                info.seq, info.rev_status_cc, ema_before, regs.ptt
+                                                "REV elapsed_us={elapsed_us} ep6_seq={} raw={raw} status_cc={:?} ema_before={:?} ema_after={next:.2} fwd_ema_now={:?} peak_now={peak_now} tx_keyed=true mox={}",
+                                                info.seq, info.rev_status_cc, ema_before, fwd_ema, regs.ptt
                                             );
                                             let _ = log.flush();
                                         }
