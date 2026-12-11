@@ -1238,13 +1238,17 @@ struct Peak {
 struct Motion {
     frac: f32,
     vel: f32,
+    /// Whether the previous target belonged to the transmit meter.
+    /// RX and TX use different scales, so their animation state must not
+    /// carry across the mode transition.
+    tx: bool,
 }
 
 /// Step the needle towards `target` and return where it is now, so it swings
 /// into a new reading and settles instead of teleporting. Asks for a repaint
 /// while it is still moving, so the swing stays smooth even when the spectrum
 /// — and with it the window's frame rate — is running slowly.
-fn needle_motion(ui: &Ui, id: Id, target: f32) -> f32 {
+fn needle_motion(ui: &Ui, id: Id, target: f32, tx: bool) -> f32 {
     /// How hard the needle is pulled towards the reading.
     const OMEGA: f32 = 26.0;
     /// Damping ratio. Just under 1: the hint of overshoot is what makes a
@@ -1252,7 +1256,19 @@ fn needle_motion(ui: &Ui, id: Id, target: f32) -> f32 {
     const ZETA: f32 = 0.75;
 
     let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.05);
-    let mut m = ui.data(|d| d.get_temp::<Motion>(id)).unwrap_or(Motion { frac: target, vel: 0.0 });
+    let mut m = ui.data(|d| d.get_temp::<Motion>(id)).unwrap_or(Motion {
+        frac: target,
+        vel: 0.0,
+        tx,
+    });
+    if m.tx != tx {
+        // Receive strength and transmit power/ALC are different measurements
+        // with different scales. Do not animate between their unrelated
+        // positions: start the new scale at its own current reading.
+        m = Motion { frac: target, vel: 0.0, tx };
+        ui.data_mut(|d| d.insert_temp(id, m));
+        return target;
+    }
     // Semi-implicit Euler — stable at the step sizes a UI frame hands us.
     m.vel += (OMEGA * OMEGA * (target - m.frac) - 2.0 * ZETA * OMEGA * m.vel) * dt;
     let next = m.frac + m.vel * dt;
@@ -1712,7 +1728,7 @@ fn show_needle(
     let peak = peak_hold(ui, resp.id, r.frac);
     // The rail's lit length follows the needle rather than the raw reading, so
     // the two never disagree mid-swing.
-    let frac = needle_motion(ui, resp.id, r.frac);
+    let frac = needle_motion(ui, resp.id, r.frac, tx);
 
     // A wide, shallow arc: the pivot sits far below the short box, so the
     // needle sweeps a broad band across it and the scale's ends dip towards the
