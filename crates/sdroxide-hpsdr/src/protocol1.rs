@@ -682,6 +682,15 @@ pub(crate) fn run(ctx: ThreadCtx) {
     let mut overloads: u64 = 0;
     let mut last_overload_warn: Option<Instant> = None;
     let started = Instant::now();
+    // Aggregate exceptional detector samples into ten-second windows. This
+    // measures both event rate and the duration of each contiguous high run,
+    // without emitting one log record per EP6 packet.
+    let mut high_window_started = Instant::now();
+    let mut high_event_count = 0u64;
+    let mut high_sample_count = 0u64;
+    let mut high_both_channels_count = 0u64;
+    let mut high_run_started: Option<Instant> = None;
+    let mut high_run_max = Duration::ZERO;
 
     loop {
         stats.on_loop(Instant::now());
@@ -926,6 +935,18 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             // state whenever the detector approaches the top of its range.
                             // It also records whether the host had marked TX active yet, so
                             // an RX/TX-boundary transient can be distinguished from RF drive.
+                            if raw >= 1000 {
+                                high_sample_count += 1;
+                                if high_run_started.is_none() {
+                                    high_event_count += 1;
+                                    high_run_started = Some(Instant::now());
+                                }
+                                if info.rev_power_raw.is_some_and(|rev| rev >= 1000) {
+                                    high_both_channels_count += 1;
+                                }
+                            } else if let Some(run_started) = high_run_started.take() {
+                                high_run_max = high_run_max.max(run_started.elapsed());
+                            }
                             if raw >= 1000 || peak_before >= 1000 || peak_after >= 1000 {
                                 tracing::debug!(
                                     target: "sdroxide_hpsdr::power_keydown_trace",
@@ -934,12 +955,37 @@ pub(crate) fn run(ctx: ThreadCtx) {
                                     mox = regs.ptt,
                                     fwd_status_cc = ?info.fwd_status_cc,
                                     fwd_adc_raw = raw,
+                                    rev_adc_raw = info.rev_power_raw,
                                     fwd_ema_before = ema_before,
                                     fwd_ema_after = next,
                                     peak_before,
                                     peak_after,
                                     "HL2 exceptional forward-detector sample"
                                 );
+                            }
+                            let window_elapsed = high_window_started.elapsed();
+                            if window_elapsed >= Duration::from_secs(10) {
+                                let active_run = high_run_started
+                                    .map(|t| t.elapsed())
+                                    .unwrap_or(Duration::ZERO);
+                                let longest_run = high_run_max.max(active_run);
+                                if high_event_count > 0 {
+                                    tracing::info!(
+                                        target: "sdroxide_hpsdr::power_keydown_trace",
+                                        window_ms = window_elapsed.as_millis() as u64,
+                                        high_events = high_event_count,
+                                        high_samples = high_sample_count,
+                                        both_channels_high_samples = high_both_channels_count,
+                                        longest_contiguous_high_ms = longest_run.as_millis() as u64,
+                                        current_contiguous_high_ms = active_run.as_millis() as u64,
+                                        "HL2 detector high-reading summary"
+                                    );
+                                }
+                                high_window_started = Instant::now();
+                                high_event_count = 0;
+                                high_sample_count = 0;
+                                high_both_channels_count = 0;
+                                high_run_max = Duration::ZERO;
                             }
                             tracing::debug!(
                                 target: "sdroxide_hpsdr::power_keydown_trace",
