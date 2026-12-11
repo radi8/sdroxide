@@ -982,7 +982,7 @@ fn reading(meters: Option<&Meters>, calibrated_power_full_scale_w: Option<f32>) 
             None => format!("ALC {:.0}%", tx.alc.clamp(0.0, 1.0) * 100.0),
         };
         return match tx.swr {
-            Some(swr) if tx.fwd_w.is_some_and(|w| w.is_finite() && w <= 0.05) => {
+            Some(_) if tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05) => {
                 // At the leading edge of TX, forward power can still be at
                 // detector baseline while the SWR estimator reports its
                 // no-signal sentinel (10:1). SWR is undefined without
@@ -2237,6 +2237,17 @@ mod calibrated_power_reading_tests {
             puresignal: None,
             voice: None,
         }
+    }
+
+    #[test]
+    fn no_forward_power_does_not_turn_the_no_signal_swr_sentinel_into_full_scale() {
+        let mut meters = meters(0.0, Some(10.0));
+        meters.tx.as_mut().unwrap().fwd_w = None;
+        let r = reading(Some(&meters), Some(100.0));
+
+        assert!(matches!(r.scale.kind, ScaleKind::Swr));
+        assert_eq!(r.frac, 0.0);
+        assert_eq!(r.chip, "SWR —");
     }
 
     #[test]
