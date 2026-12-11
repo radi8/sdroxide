@@ -1254,7 +1254,9 @@ struct Peak {
 /// the appearance of the no-signal TX reading. Stored per widget instance.
 #[derive(Clone, Copy, Default)]
 struct NeedleTxDiagnostic {
-    baseline: bool,
+    last_tx: bool,
+    last_no_signal: bool,
+    tx_entry_captured: bool,
     remaining: u8,
 }
 
@@ -1767,33 +1769,38 @@ fn show_needle(
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
 
-    // Capture the first 12 rendered frames after the TX meter enters its
-    // no-forward-power / no-signal-SWR state. This distinguishes a full-scale
-    // target supplied by reading() from motion retained by the UI animation.
+    // Capture begins on the first rendered TX frame, before waiting for the
+    // detector's no-signal sentinel. If the UI misses the TX edge during CW
+    // hang, the first no-signal frame is the fallback indication of key-down.
     let tx_reading = meters.and_then(|m| m.tx.as_ref());
     let no_signal = tx_reading.is_some_and(|tx| {
         tx.swr.is_some_and(|swr| swr >= 9.5)
             && tx.fwd_w.map_or(true, |w| !w.is_finite() || w <= 0.05)
     });
+    let mut diagnostic = ui
+        .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
+        .unwrap_or_default();
+    if !tx {
+        diagnostic.tx_entry_captured = false;
+    }
+    let tx_entry = tx && !diagnostic.tx_entry_captured
+        && (!diagnostic.last_tx || (no_signal && !diagnostic.last_no_signal));
+    if tx_entry {
+        diagnostic.remaining = 12;
+        diagnostic.tx_entry_captured = true;
+    }
+    diagnostic.last_tx = tx;
+    diagnostic.last_no_signal = no_signal;
+
     // Capture the peak-hold state on both sides of the update. This is
     // diagnostic-only: it does not alter the marker's state or display logic.
     let previous_peak = ui.data(|d| d.get_temp::<Peak>(resp.id));
     let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind, tx, no_signal);
     let current_peak = ui.data(|d| d.get_temp::<Peak>(resp.id));
-    let mut diagnostic = ui
-        .data(|d| d.get_temp::<NeedleTxDiagnostic>(resp.id))
-        .unwrap_or_default();
-    // CW key-up can leave the radio in TX during its hang interval, and the
-    // UI may not render an intervening RX frame before the next key-down.
-    // The no-signal detector state is the first per-widget indication of the
-    // new key-down, so reset stale motion here rather than relying on TX/RX.
-    let reset_on_no_signal = no_signal;
-    if no_signal && !diagnostic.baseline {
-        diagnostic.remaining = 12;
-    }
     // Keep the needle pinned to the no-signal target for every frame in this
     // state. The UI can miss the intervening RX/key-up frames while CW PTT
     // remains asserted, so a rising-edge-only reset is not sufficient.
+    let reset_on_no_signal = no_signal;
     if reset_on_no_signal {
         ui.data_mut(|d| {
             d.insert_temp(
@@ -1802,7 +1809,6 @@ fn show_needle(
             );
         });
     }
-    diagnostic.baseline = no_signal;
 
     let previous = ui.data(|d| d.get_temp::<Motion>(resp.id));
     let frac = needle_motion(ui, resp.id, r.frac, r.scale.kind, tx);
@@ -1823,6 +1829,7 @@ fn show_needle(
             previous_scale = ?previous.map(|v| v.kind),
             previous_tx = ?previous.map(|v| v.tx),
             reset_on_no_signal,
+            tx_entry_capture = tx_entry,
             peak_suppressed = no_signal,
             peak_previous_frac = ?previous_peak.map(|v| v.frac),
             peak_previous_at = ?previous_peak.map(|v| v.at),
@@ -1835,7 +1842,7 @@ fn show_needle(
             peak_marker_frac = ?peak,
             needle_frac = frac,
             needle_velocity = ?current.map(|v| v.vel),
-            "S-meter TX key-down needle and peak diagnostic"
+            "S-meter TX-entry needle and peak diagnostic"
         );
         diagnostic.remaining -= 1;
     }
