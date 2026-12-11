@@ -1263,6 +1263,9 @@ struct NeedleTxDiagnostic {
 struct Motion {
     frac: f32,
     vel: f32,
+    /// Whether the previous target belonged to the transmit meter.
+    /// RX strength and TX power/ALC must not share animation state.
+    tx: bool,
     /// The quantity the previous target measured. A TX meter can initially
     /// use SWR/ALC and then switch to calibrated watts once that scale arrives.
     kind: ScaleKind,
@@ -1272,7 +1275,7 @@ struct Motion {
 /// into a new reading and settles instead of teleporting. Asks for a repaint
 /// while it is still moving, so the swing stays smooth even when the spectrum
 /// — and with it the window's frame rate — is running slowly.
-fn needle_motion(ui: &Ui, id: Id, target: f32, kind: ScaleKind) -> f32 {
+fn needle_motion(ui: &Ui, id: Id, target: f32, kind: ScaleKind, tx: bool) -> f32 {
     /// How hard the needle is pulled towards the reading.
     const OMEGA: f32 = 26.0;
     /// Damping ratio. Just under 1: the hint of overshoot is what makes a
@@ -1283,13 +1286,14 @@ fn needle_motion(ui: &Ui, id: Id, target: f32, kind: ScaleKind) -> f32 {
     let mut m = ui.data(|d| d.get_temp::<Motion>(id)).unwrap_or(Motion {
         frac: target,
         vel: 0.0,
+        tx,
         kind,
     });
-    if m.kind != kind {
-        // A scale change means the fraction now represents a different
-        // quantity (for example SWR before calibrated watts becomes available).
-        // Never animate between those unrelated fractions.
-        m = Motion { frac: target, vel: 0.0, kind };
+    if m.tx != tx || m.kind != kind {
+        // RX strength and TX power/ALC are different measurements. A TX scale
+        // can also change (for example SWR before calibrated watts arrives).
+        // Never animate between unrelated modes or quantities.
+        m = Motion { frac: target, vel: 0.0, tx, kind };
         ui.data_mut(|d| d.insert_temp(id, m));
         return target;
     }
@@ -1768,7 +1772,7 @@ fn show_needle(
     diagnostic.baseline = no_signal;
 
     let previous = ui.data(|d| d.get_temp::<Motion>(resp.id));
-    let frac = needle_motion(ui, resp.id, r.frac, r.scale.kind);
+    let frac = needle_motion(ui, resp.id, r.frac, r.scale.kind, tx);
     if diagnostic.remaining > 0 {
         let current = ui.data(|d| d.get_temp::<Motion>(resp.id));
         tracing::info!(
@@ -1784,6 +1788,7 @@ fn show_needle(
             previous_frac = ?previous.map(|v| v.frac),
             previous_velocity = ?previous.map(|v| v.vel),
             previous_scale = ?previous.map(|v| v.kind),
+            previous_tx = ?previous.map(|v| v.tx),
             needle_frac = frac,
             needle_velocity = ?current.map(|v| v.vel),
             "S-meter TX key-down needle diagnostic"
