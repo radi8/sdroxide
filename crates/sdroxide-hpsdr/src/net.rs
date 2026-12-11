@@ -1517,6 +1517,12 @@ impl HpsdrRx {
             return None;
         }
         let peak = self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+        tracing::debug!(
+            target: "sdroxide_hpsdr::power_keydown_trace",
+            elapsed_us = self.dev.opened_at.elapsed().as_micros() as u64,
+            drained_peak = peak,
+            "HL2 forward detector peak window consumed"
+        );
         (peak > 0).then_some(peak)
     }
 
@@ -1657,9 +1663,15 @@ impl HpsdrRx {
                 self.dev.tx_rate_hz
             );
             // Discard any receive-time peak accumulated before the TX edge.
-            // The peak window is only meaningful for samples received while
-            // the transmitter is keyed.
-            self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+            // Record it before clearing so the trace can distinguish a stale
+            // receive peak from a peak generated after the key-down transition.
+            let pre_tx_peak = self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+            tracing::debug!(
+                target: "sdroxide_hpsdr::power_keydown_trace",
+                elapsed_us = self.dev.opened_at.elapsed().as_micros() as u64,
+                pre_tx_peak,
+                "HL2 TX begin: receive peak cleared"
+            );
             self.dev.transmitting.store(true, Ordering::Relaxed);
             let _ = self.dev.ctrl.send(Ctrl::TxOn(tx_freq_hz));
         }
