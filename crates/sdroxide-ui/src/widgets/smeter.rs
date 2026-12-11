@@ -1230,6 +1230,7 @@ fn header(p: &Painter, rect: Rect, r: &Reading, k: f32) -> Rect {
 struct Peak {
     frac: f32,
     at: f64,
+    kind: ScaleKind,
 }
 
 /// Needle motion: a lightly-damped second-order follower. `vel` is in fractions
@@ -1238,17 +1239,16 @@ struct Peak {
 struct Motion {
     frac: f32,
     vel: f32,
-    /// Whether the previous target belonged to the transmit meter.
-    /// RX and TX use different scales, so their animation state must not
-    /// carry across the mode transition.
-    tx: bool,
+    /// The quantity the previous target measured. A TX meter can initially
+    /// use SWR/ALC and then switch to calibrated watts once that scale arrives.
+    kind: ScaleKind,
 }
 
 /// Step the needle towards `target` and return where it is now, so it swings
 /// into a new reading and settles instead of teleporting. Asks for a repaint
 /// while it is still moving, so the swing stays smooth even when the spectrum
 /// — and with it the window's frame rate — is running slowly.
-fn needle_motion(ui: &Ui, id: Id, target: f32, tx: bool) -> f32 {
+fn needle_motion(ui: &Ui, id: Id, target: f32, kind: ScaleKind) -> f32 {
     /// How hard the needle is pulled towards the reading.
     const OMEGA: f32 = 26.0;
     /// Damping ratio. Just under 1: the hint of overshoot is what makes a
@@ -1259,13 +1259,13 @@ fn needle_motion(ui: &Ui, id: Id, target: f32, tx: bool) -> f32 {
     let mut m = ui.data(|d| d.get_temp::<Motion>(id)).unwrap_or(Motion {
         frac: target,
         vel: 0.0,
-        tx,
+        kind,
     });
-    if m.tx != tx {
-        // Receive strength and transmit power/ALC are different measurements
-        // with different scales. Do not animate between their unrelated
-        // positions: start the new scale at its own current reading.
-        m = Motion { frac: target, vel: 0.0, tx };
+    if m.kind != kind {
+        // A scale change means the fraction now represents a different
+        // quantity (for example SWR before calibrated watts becomes available).
+        // Never animate between those unrelated fractions.
+        m = Motion { frac: target, vel: 0.0, kind };
         ui.data_mut(|d| d.insert_temp(id, m));
         return target;
     }
@@ -1298,7 +1298,7 @@ fn animate(ui: &Ui) {
 
 /// The decaying peak marker for `frac` — held briefly at the maximum, then
 /// falling back until the live reading catches up. `None` once it has.
-fn peak_hold(ui: &Ui, id: Id, frac: f32) -> Option<f32> {
+fn peak_hold(ui: &Ui, id: Id, frac: f32, kind: ScaleKind) -> Option<f32> {
     /// Seconds the marker sits still before it starts falling.
     const HOLD: f64 = 0.7;
     /// How fast it falls afterwards, in fractions of full scale per second.
@@ -1308,8 +1308,8 @@ fn peak_hold(ui: &Ui, id: Id, frac: f32) -> Option<f32> {
     let shown = |p: Peak| p.frac - FALL * (now - p.at - HOLD).max(0.0) as f32;
     let prev = ui.data(|d| d.get_temp::<Peak>(id));
     let peak = match prev {
-        Some(p) if shown(p) > frac => p,
-        _ => Peak { frac, at: now },
+        Some(p) if p.kind == kind && shown(p) > frac => p,
+        _ => Peak { frac, at: now, kind },
     };
     ui.data_mut(|d| d.insert_temp(id, peak));
     let showing = shown(peak) > frac + 0.01;
@@ -1570,7 +1570,7 @@ fn show_bar(
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
-    let peak = peak_hold(ui, resp.id, r.frac);
+    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind);
 
     let inset = (rect.width() - 12.0 * k) * (1.0 - span) * 0.5;
     let left = rect.left() + 6.0 * k + inset;
@@ -1725,10 +1725,10 @@ fn show_needle(
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters, calibrated_power_full_scale_w);
-    let peak = peak_hold(ui, resp.id, r.frac);
+    let peak = peak_hold(ui, resp.id, r.frac, r.scale.kind);
     // The rail's lit length follows the needle rather than the raw reading, so
     // the two never disagree mid-swing.
-    let frac = needle_motion(ui, resp.id, r.frac, tx);
+    let frac = needle_motion(ui, resp.id, r.frac, r.scale.kind);
 
     // A wide, shallow arc: the pivot sits far below the short box, so the
     // needle sweeps a broad band across it and the scale's ends dip towards the
