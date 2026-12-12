@@ -879,7 +879,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             .as_micros();
                         tracing::warn!(
                             target: "sdroxide_hpsdr::power_detector_frame",
-                            unix_us,
+                            unix_us = %unix_us,
                             ep6_seq = info.seq,
                             datagram_len = n,
                             tx_keyed = transmitting.load(Ordering::Relaxed),
