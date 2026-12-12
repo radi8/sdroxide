@@ -863,6 +863,38 @@ pub(crate) fn run(ctx: ThreadCtx) {
                 let n = buf.len();
                 rx_scratch.clear();
                 if let Some(info) = decode_ep6(&buf[..n], &mut rx_scratch) {
+                    // Capture the complete protocol boundary when either HL2
+                    // detector reaches the 12-bit ADC rail. The ordinary
+                    // detector trace records the decoded status bytes, but this
+                    // records both frames' C&C bytes and sync markers so we can
+                    // distinguish an ADC rail value from a malformed/stale
+                    // status frame. Do not filter the sample here: this is
+                    // diagnostic instrumentation, not a meter-behaviour change.
+                    let fwd_near_rail = info.fwd_power_raw.is_some_and(|raw| raw >= 0x0FF0);
+                    let rev_near_rail = info.rev_power_raw.is_some_and(|raw| raw >= 0x0FF0);
+                    if fwd_near_rail || rev_near_rail {
+                        let unix_us = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_micros();
+                        tracing::warn!(
+                            target: "sdroxide_hpsdr::power_detector_frame",
+                            unix_us,
+                            ep6_seq = info.seq,
+                            datagram_len = n,
+                            tx_keyed = transmitting.load(Ordering::Relaxed),
+                            mox = regs.ptt,
+                            frame0_sync = ?&buf[8..11],
+                            frame0_cc = ?&buf[11..16],
+                            frame1_sync = ?&buf[520..523],
+                            frame1_cc = ?&buf[523..528],
+                            fwd_status_cc = ?info.fwd_status_cc,
+                            rev_status_cc = ?info.rev_status_cc,
+                            fwd_adc_raw = ?info.fwd_power_raw,
+                            rev_adc_raw = ?info.rev_power_raw,
+                            "HL2 EP6 detector sample is at or near the 12-bit ADC rail"
+                        );
+                    }
                     if invert_spectrum {
                         conjugate(&mut rx_scratch);
                     }
