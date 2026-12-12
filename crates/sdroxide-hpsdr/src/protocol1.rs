@@ -1442,6 +1442,7 @@ mod tests {
             versions: None,
             ain5: None,
             fwd_power_raw: None,
+            fwd_status_cc: None,
             rev_power_raw: None,
             rev_status_cc: None,
         };
@@ -1461,6 +1462,7 @@ mod tests {
             versions: None,
             ain5: None,
             fwd_power_raw: None,
+            fwd_status_cc: None,
             rev_power_raw: None,
             rev_status_cc: None,
         };
@@ -1485,6 +1487,7 @@ mod tests {
             versions: None,
             ain5: None,
             fwd_power_raw: None,
+            fwd_status_cc: None,
             rev_power_raw: None,
             rev_status_cc: None,
         };
@@ -1513,6 +1516,7 @@ mod tests {
             versions: None,
             ain5: None,
             fwd_power_raw: None,
+            fwd_status_cc: None,
             rev_power_raw: None,
             rev_status_cc: None,
         };
