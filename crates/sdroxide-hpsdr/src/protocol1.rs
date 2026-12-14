@@ -889,12 +889,6 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             };
                             fwd_ema = Some(next);
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
-                            tracing::debug!(
-                                "HL2 FWD EMA: input={} filtered={:.1} stored={}",
-                                raw,
-                                next,
-                                next.round() as u16
-                            );
                         }
 
                         if let Some(raw) = info.rev_power_raw {
@@ -904,12 +898,6 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             };
                             rev_ema = Some(next);
                             rev_power_raw.store(next.round() as u16, Ordering::Relaxed);
-                            tracing::debug!(
-                                "HL2 REV EMA: input={} filtered={:.1} stored={}",
-                                raw,
-                                next,
-                                next.round() as u16
-                            );
                         }
                     }
                     // An overloaded ADC is the classic "the signal looks weird"
