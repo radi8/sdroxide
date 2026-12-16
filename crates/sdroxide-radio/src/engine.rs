@@ -3676,6 +3676,8 @@ struct Engine {
     /// The S-meter as this engine measures it, after its ballistics, and
     /// when: see [`meter_ballistics`].
     meter_held: Option<(f32, Instant)>,
+    /// Forward TX power after measurement ballistics.
+    tx_power_held: Option<(f32, Instant)>,
     /// Dial the RDS decoder was last reading, so a retune can be told from the
     /// endless small offset changes this engine makes for its own reasons
     /// (centre moves, satellite Doppler). See [`RDS_RETUNE_HZ`].
@@ -5209,6 +5211,7 @@ fn engine_thread(
         rigctld_seen: None,
         last_s_dbm: -127.0,
         meter_held: None,
+        tx_power_held: None,
         rds_dial_hz: 0.0,
         drm_dial_hz: 0.0,
         hd_dial_hz: 0.0,
@@ -5910,6 +5913,9 @@ fn engine_thread(
                 // then falls back to showing drive-side ALC).
                 let tele = engine.source.tx_telemetry().unwrap_or_default();
                 let detector_readings = engine.source.power_detector_readings();
+                // Consume one interval's peak; the HPSDR thread accumulates the
+                // maximum raw forward detector count between meter ticks.
+                let detector_peak = engine.source.power_detector_peak_reading();
                 // The rig's own ALC where it reports one, our modulator's peak
                 // otherwise. They are different measurements and the rig's is
                 // the one that answers the operator's question: `alc_peak` is
@@ -6046,10 +6052,29 @@ fn engine_thread(
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
                         let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
-                            tele.fwd_w.or(calibrated_fwd),
+                            tele.fwd_w.or(calibrated_fwd_peak).or(calibrated_fwd),
                             tele.swr,
                             tele.rfl_w.or(calibrated_rfl),
                         );
+                        // Apply prompt-attack / slow-release TX ballistics to
+                        // calibrated watts. The interval peak above preserves
+                        // short modulation peaks between 30 Hz meter updates.
+                        let fwd_w = match fwd_w.filter(|w| w.is_finite() && *w >= 0.0) {
+                            Some(measured) => {
+                                let shown = match engine.tx_power_held {
+                                    Some((held, at)) => {
+                                        tx_power_ballistics(held, measured, now.duration_since(at))
+                                    }
+                                    None => measured,
+                                };
+                                engine.tx_power_held = Some((shown, now));
+                                Some(shown)
+                            }
+                            None => {
+                                engine.tx_power_held = None;
+                                None
+                            }
+                        };
 
                         TxMeters {
                             fwd_w,
@@ -6070,6 +6095,10 @@ fn engine_thread(
                     voice: engine.tx_voice.take_meters(),
                 })
             } else {
+                // Drain any detector peak accumulated during receive so a
+                // later key-down starts with a fresh interval.
+                let _ = engine.source.power_detector_peak_reading();
+                engine.tx_power_held = None;
                 // Not transmitting: both SWR counters belong to an over, so they
                 // reset here. Doing it on every receive sample rather than at
                 // one un-key site means no path out of transmit can leave a
@@ -24406,6 +24435,19 @@ mod tx_voice_tester_tests {
         t.stop();
         assert_eq!(t.status().0, TxVoiceTest::Idle);
     }
+}
+
+/// TX power ballistics: prompt attack for keyed carriers and short modulation
+/// peaks, with a slower release so the reading remains legible between syllables.
+fn tx_power_ballistics(held: f32, measured: f32, dt: Duration) -> f32 {
+    const ATTACK_S: f32 = 0.015;
+    const RELEASE_S: f32 = 0.300;
+    if !held.is_finite() {
+        return measured;
+    }
+    let tau = if measured > held { ATTACK_S } else { RELEASE_S };
+    let k = 1.0 - (-dt.as_secs_f32() / tau).exp();
+    held + k * (measured - held)
 }
 
 /// An S-meter's ballistics on this engine's own measurement: up quickly, so
