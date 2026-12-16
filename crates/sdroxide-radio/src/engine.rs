@@ -6049,6 +6049,8 @@ fn engine_thread(
                         // takes precedence where a backend supplies it.
                         let calibrated_fwd = detector_readings
                             .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
+                        let calibrated_fwd_peak = detector_peak
+                            .and_then(|peak| engine.power_meter.power_w_at(peak));
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
                         let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
@@ -10934,6 +10936,10 @@ impl Engine {
                 // The external ATU owns the transmitter.
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
+                    if down {
+                        // A new CW element starts a fresh power-meter response.
+                        self.tx_power_held = None;
+                    }
                     if let Some(d) = self.digi.as_mut() {
                         d.key_down(down);
                     }
