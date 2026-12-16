@@ -596,6 +596,8 @@ pub trait IqSource: Send {
     fn power_detector_peak_reading(&self) -> Option<f32> {
         None
     }
+    /// Recent timestamped raw forward/reverse detector samples for mean-power analysis.
+    fn power_detector_samples(&self) -> Vec<(Instant, Option<f32>, Option<f32>)> { Vec::new() }
     /// The radio's own temperature in degrees Celsius, where it measures one.
     ///
     /// Polled on the meter tick in receive as well as transmit, because the
@@ -1881,6 +1883,10 @@ impl IqSource for ConvertedSource {
 
     fn power_detector_peak_reading(&self) -> Option<f32> {
         self.inner.power_detector_peak_reading()
+    }
+
+    fn power_detector_samples(&self) -> Vec<(Instant, Option<f32>, Option<f32>)> {
+        self.inner.power_detector_samples()
     }
 
     fn pa_temp_c(&mut self) -> Option<f32> {
