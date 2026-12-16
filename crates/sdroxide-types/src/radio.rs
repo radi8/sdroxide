@@ -1739,15 +1739,6 @@ pub struct HpsdrConfig {
     /// the receiver.
     #[serde(default = "HpsdrConfig::default_pa_enable")]
     pub pa_enable: bool,
-    /// Detector-to-watts calibration for the transmit power meter. Empty means
-    /// use the backend's native metering. The calibration type is shared so
-    /// other radio backends can adopt the same measured-power curve.
-    #[serde(default)]
-    pub power_meter: PowerMeterCalibration,
-    /// Interpret HL2 ADC readings as logarithmic detector outputs for SWR.
-    /// Off preserves the native linear-bridge calculation.
-    #[serde(default)]
-    pub logarithmic_swr: bool,
     /// Where an HL2IOBoard on the accessory bus takes its receive signal from.
     /// Only meaningful when such a board is fitted — it is found automatically —
     /// and only worth moving off the default by an operator who has wired the
@@ -1874,6 +1865,15 @@ pub struct HpsdrConfig {
     /// asserts nothing, which is what a fresh table is made of.
     #[serde(default)]
     pub oc_table: Vec<HpsdrOcRow>,
+    /// Detector-to-watts calibration for the transmit power meter. Empty means
+    /// use the backend's native metering. The calibration type is shared so
+    /// other radio backends can adopt the same measured-power curve.
+    #[serde(default)]
+    pub power_meter: PowerMeterCalibration,
+    /// Interpret HL2 ADC readings as logarithmic detector outputs for SWR.
+    /// Off preserves the native linear-bridge calculation.
+    #[serde(default)]
+    pub logarithmic_swr: bool,
 }
 
 impl Default for HpsdrConfig {
