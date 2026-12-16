@@ -903,6 +903,11 @@ impl IqSource for HpsdrSource {
             .map(f32::from)
     }
 
+    fn power_detector_samples(&self) -> Vec<(Instant, Option<f32>, Option<f32>)> {
+        self.rx.as_ref().map(|rx| rx.power_detector_samples().into_iter().map(|(at, fwd, rev)|
+            (at, fwd.map(f32::from), rev.map(f32::from))).collect()).unwrap_or_default()
+    }
+
     /// The board's own ADC-overflow flag — see [`IqSource::adc_overload`]. It
     /// is the one thing that can tell an operator a direct-sampling front end
     /// is in trouble, because a narrow DDC out of a converter being hammered by
