@@ -943,6 +943,8 @@ pub(crate) struct ThreadCtx {
     pub rev_power_raw: Arc<AtomicU16>,
     /// Highest raw forward detector count since the last meter read.
     pub fwd_power_peak_raw: Arc<AtomicU16>,
+    /// Shared TX state: detector peaks are meaningful only while keyed.
+    pub transmitting: Arc<AtomicBool>,
     pub tx: Consumer<f32>,
     pub ctrl: Receiver<Ctrl>,
 }
@@ -1182,6 +1184,7 @@ impl HpsdrBoard {
         let rev_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         // Zero is the empty-window sentinel; valid detector readings are positive.
         let fwd_power_peak_raw = Arc::new(AtomicU16::new(0));
+        let transmitting = Arc::new(AtomicBool::new(false));
         let lna_gain_centi_db = Arc::new(AtomicI32::new((lna_gain_db * 100.0) as i32));
         let adc_overload = Arc::new(AtomicBool::new(false));
         if auto_gain.enabled && board_has_lna_gain(&board) {
@@ -1215,6 +1218,7 @@ impl HpsdrBoard {
             fwd_power_raw: Arc::clone(&fwd_power_raw),
             rev_power_raw: Arc::clone(&rev_power_raw),
             fwd_power_peak_raw: Arc::clone(&fwd_power_peak_raw),
+            transmitting: Arc::clone(&transmitting),
             tuner_status: Arc::clone(&tuner_status),
             tx: tx_cons,
             ctrl: ctrl_rx,
@@ -1248,7 +1252,7 @@ impl HpsdrBoard {
                 lna_gain_centi_db,
                 adc_overload,
                 opened_at,
-                transmitting: Arc::new(AtomicBool::new(false)),
+                transmitting,
                 radio_ptt,
                 temp_centi_c,
                 fwd_power_raw,
@@ -1653,6 +1657,8 @@ impl HpsdrRx {
                 "HPSDR: TX begin at {tx_freq_hz:.0} Hz ({:.0} Hz I/Q)",
                 self.dev.tx_rate_hz
             );
+            // Discard any receive-time peak accumulated before the TX edge.
+            self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
             self.dev.transmitting.store(true, Ordering::Relaxed);
             let _ = self.dev.ctrl.send(Ctrl::TxOn(tx_freq_hz));
         }
