@@ -2,7 +2,7 @@
 //! protocol (1 = Metis, 2 = new) runs its own blocking UDP thread; both stream
 //! RX I/Q into a ring, packetize TX I/Q from a ring, and keep the radio alive.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -943,6 +943,8 @@ pub(crate) struct ThreadCtx {
     pub rev_power_raw: Arc<AtomicU16>,
     /// Highest raw forward detector count since the last meter read.
     pub fwd_power_peak_raw: Arc<AtomicU16>,
+    /// Timestamped raw detector updates retained for the rolling TX mean.
+    pub power_detector_samples: Arc<Mutex<VecDeque<(Instant, Option<u16>, Option<u16>)>>>,
     /// Shared TX state: detector peaks are meaningful only while keyed.
     pub transmitting: Arc<AtomicBool>,
     pub tx: Consumer<f32>,
@@ -1012,6 +1014,7 @@ struct DevInner {
     fwd_power_raw: Arc<AtomicU16>,
     rev_power_raw: Arc<AtomicU16>,
     fwd_power_peak_raw: Arc<AtomicU16>,
+    power_detector_samples: Arc<Mutex<VecDeque<(Instant, Option<u16>, Option<u16>)>>>,
     /// The TX ring's feed end, claimable exactly once — by DDC 0's stream.
     tx_endpoint: Mutex<Option<Producer<f32>>>,
     /// Which DDCs have a live [`HpsdrRx`], so one cannot be vended twice: two
@@ -1184,6 +1187,7 @@ impl HpsdrBoard {
         let rev_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         // Zero is the empty-window sentinel; valid detector readings are positive.
         let fwd_power_peak_raw = Arc::new(AtomicU16::new(0));
+        let power_detector_samples = Arc::new(Mutex::new(VecDeque::new()));
         let transmitting = Arc::new(AtomicBool::new(false));
         let lna_gain_centi_db = Arc::new(AtomicI32::new((lna_gain_db * 100.0) as i32));
         let adc_overload = Arc::new(AtomicBool::new(false));
@@ -1218,6 +1222,7 @@ impl HpsdrBoard {
             fwd_power_raw: Arc::clone(&fwd_power_raw),
             rev_power_raw: Arc::clone(&rev_power_raw),
             fwd_power_peak_raw: Arc::clone(&fwd_power_peak_raw),
+            power_detector_samples: Arc::clone(&power_detector_samples),
             transmitting: Arc::clone(&transmitting),
             tuner_status: Arc::clone(&tuner_status),
             tx: tx_cons,
@@ -1258,6 +1263,7 @@ impl HpsdrBoard {
                 fwd_power_raw,
                 rev_power_raw,
                 fwd_power_peak_raw,
+                power_detector_samples,
                 tuner_status,
                 tx_endpoint: Mutex::new(Some(tx_prod)),
                 attached: Mutex::new(std::collections::HashSet::new()),
@@ -1510,6 +1516,15 @@ impl HpsdrRx {
         Some((fwd, rev))
     }
 
+    /// Snapshot the recent raw detector updates for rolling TX mean calculations.
+    pub fn power_detector_samples(&self) -> Vec<(Instant, Option<u16>, Option<u16>)> {
+        if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) { return Vec::new(); }
+        let cutoff = Instant::now() - Duration::from_millis(1200);
+        let mut samples = self.dev.power_detector_samples.lock().unwrap_or_else(|e| e.into_inner());
+        while samples.front().is_some_and(|(at, _, _)| *at < cutoff) { samples.pop_front(); }
+        samples.iter().copied().collect()
+    }
+
     /// Consume the highest raw forward-detector count since the previous call.
     /// This peak window is independent of the continuously smoothed reading
     /// used for SWR and diagnostics.
@@ -1659,6 +1674,7 @@ impl HpsdrRx {
             );
             // Discard any receive-time peak accumulated before the TX edge.
             self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+            self.dev.power_detector_samples.lock().unwrap_or_else(|e| e.into_inner()).clear();
             self.dev.transmitting.store(true, Ordering::Relaxed);
             let _ = self.dev.ctrl.send(Ctrl::TxOn(tx_freq_hz));
         }
@@ -1699,6 +1715,7 @@ impl HpsdrRx {
         if self.tx.is_some() {
             tracing::info!("HPSDR: TX end");
             self.dev.transmitting.store(false, Ordering::Relaxed);
+            self.dev.power_detector_samples.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let _ = self.dev.ctrl.send(Ctrl::TxOff);
         }
     }
