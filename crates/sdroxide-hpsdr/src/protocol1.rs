@@ -552,6 +552,7 @@ pub(crate) fn run(ctx: ThreadCtx) {
         temp_centi_c,
         fwd_power_raw,
         rev_power_raw,
+        fwd_power_peak_raw,
         mut tx,
         ctrl,
     } = ctx;
@@ -889,6 +890,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
                             };
                             fwd_ema = Some(next);
                             fwd_power_raw.store(next.round() as u16, Ordering::Relaxed);
+                            // Preserve the unaveraged detector maximum for the
+                            // TX meter; the smoothed value remains the SWR input.
+                            fwd_power_peak_raw.fetch_max(raw, Ordering::Relaxed);
                         }
 
                         if let Some(raw) = info.rev_power_raw {
