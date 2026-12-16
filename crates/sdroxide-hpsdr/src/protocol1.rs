@@ -40,6 +40,9 @@ use sdroxide_types::{HpsdrFilterBoard, hpsdr_alex_oc as alex_oc, hpsdr_n2adr_oc 
 
 const PORT: u16 = 1024;
 
+/// Exponential moving-average coefficient for HL2 forward/reverse detector
+/// readings. 0.10 gives strong smoothing while still following real changes.
+const HL2_POWER_EMA_ALPHA: f32 = 0.10;
 /// Samples per 512-byte OZY frame for one receiver (504 data bytes / 8).
 const SAMPLES_PER_FRAME: usize = 63;
 /// Sample-pairs carried by one datagram (two frames).
@@ -397,7 +400,8 @@ fn hl2_status(c1: u8, c3: u8, keyed: bool, health: &mut TxHealth) {
 /// C0 bit 7, the Hermes-Lite's ACK flag:
 ///
 /// - **Clear** — the ordinary rotating status. Bits 7..3 select which sensor set
-///   C1..C4 carry; only set 0 is interpreted here, holding the ADC-overload flag///   and the version bytes, the two things a bring-up log needs. The power and
+///   C1..C4 carry; only set 0 is interpreted here, holding the ADC-overload flag
+///   and the version bytes, the two things a bring-up log needs. The power and
 ///   voltage sets are board-specific and left to the caller's raw logging.
 /// - **Set** — an answer to a request we marked RQST. Bits 6..1 are the address
 ///   being answered and C1..C4 are its data. Nothing but the I2C tunnel asks for
@@ -569,6 +573,9 @@ pub(crate) fn run(ctx: ThreadCtx) {
     let mut out_seq: u32 = 0;
     let mut rot = Rotation::new();
 
+    // Reverse detector smoothing stabilizes SWR; forward samples remain raw
+    // so the nonlinear power calibration and meter ballistics see the envelope.
+    let mut rev_ema: Option<f32> = None;
     // Only a Hermes-Lite has the I2C tunnel this rides on. The board itself is
     // looked for on the bus rather than configured: it either answers or it
     // does not, and an operator should not have to tell us what is plugged in.
@@ -666,8 +673,6 @@ pub(crate) fn run(ctx: ThreadCtx) {
     // between unkey and the engine draining it.
     let mut tx_backlog = false;
     let mut tx_health = TxHealth::default();
-    // Smooth only reverse-power samples for a stable SWR estimate.
-    let mut rev_ema: Option<f32> = None;
     let mut overloads: u64 = 0;
     let mut last_overload_warn: Option<Instant> = None;
     let started = Instant::now();
@@ -798,7 +803,8 @@ pub(crate) fn run(ctx: ThreadCtx) {
         let wait = next_ep2.saturating_duration_since(Instant::now()).min(Duration::from_millis(2));
         match datagrams.recv_timeout(wait) {
             Ok(RxMsg::Datagram(buf, _src)) => {
-                let n = buf.len();                rx_scratch.clear();
+                let n = buf.len();
+                rx_scratch.clear();
                 if let Some(info) = decode_ep6(&buf[..n], &mut rx_scratch) {
                     if invert_spectrum {
                         conjugate(&mut rx_scratch);
@@ -876,20 +882,13 @@ pub(crate) fn run(ctx: ThreadCtx) {
                         temp_centi_c.store((c * 100.0) as i32, Ordering::Relaxed);
                     }
                     if hermes_lite {
-                        // Forward power is calibrated from the detector's actual
-                        // reading. Do not smooth its logarithmic ADC counts here:
-                        // that suppresses speech-envelope peaks before the
-                        // nonlinear detector-to-watts conversion.
                         if let Some(raw) = info.fwd_power_raw {
                             fwd_power_raw.store(raw, Ordering::Relaxed);
                         }
 
-                        // Reverse power remains smoothed to keep the SWR estimate
-                        // stable. This filtering is independent of forward-power
-                        // indication.
                         if let Some(raw) = info.rev_power_raw {
                             let next = match rev_ema {
-                                Some(old) => old + 0.10 * (f32::from(raw) - old),
+                                Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
                                 None => f32::from(raw),
                             };
                             rev_ema = Some(next);
@@ -1197,7 +1196,8 @@ mod tests {
         // Nothing sampled yet is not −50 °C.
         assert_eq!(hl2_temperature_c(0), None);
 
-        // And set 0 still means what it meant: versions, not a temperature.        let mut info = Ep6Info {
+        // And set 0 still means what it meant: versions, not a temperature.
+        let mut info = Ep6Info {
             seq: 0,
             ptt: false,
             adc_overload: false,
