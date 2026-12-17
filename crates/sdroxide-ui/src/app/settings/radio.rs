@@ -796,6 +796,12 @@ pub(in crate::app) fn settings_hpsdr_tab(
     let board_is_hermes_lite = board_ip
         .and_then(|ip| devices.iter().find(|device| device.ip == ip))
         .is_some_and(|device| device.board.starts_with("Hermes-Lite"));
+    // Discovery is a transient settings-dialog result, not a reliable record
+    // of the board already configured and in use. Preserve access to an
+    // existing HL2 calibration when the device list is empty or stale.
+    let show_power_calibration = board_is_hermes_lite
+        || !cfg.hpsdr.power_meter.points.is_empty()
+        || cfg.hpsdr.logarithmic_swr;
     let wizard_id = ui.make_persistent_id("hpsdr-power-calibration-wizard");
     let mut wizard = ui
         .ctx()
@@ -1105,7 +1111,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
         ui.end_row();
     });
     // ── Forward-detector power calibration (Hermes-Lite 2, Protocol 1) ──
-    if board_is_hermes_lite {
+    if show_power_calibration {
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(4.0);
