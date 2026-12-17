@@ -792,6 +792,9 @@ pub(in crate::app) fn settings_hpsdr_tab(
         ui.label(tr!("settings-radio-waiting-configuration-machine-radio-attached"));
         return;
     };
+    let board_is_hermes_lite = cfg.hpsdr.selected_ip.as_deref()
+        .and_then(|ip| devices.iter().find(|device| device.ip == ip))
+        .is_some_and(|device| device.board.starts_with("Hermes-Lite"));
     let wizard_id = ui.make_persistent_id("hpsdr-power-calibration-wizard");
     let mut wizard = ui
         .ctx()
@@ -1001,18 +1004,20 @@ pub(in crate::app) fn settings_hpsdr_tab(
             });
         ui.end_row();
 
-        ui.label(tr!("settings-radio-live-power-detector-readings"));
-        if let Some((fwd, rev)) = detector_readings {
-            ui.horizontal(|ui| {
-                ui.monospace(format!("FWD {fwd:.0}"));
-                ui.monospace(format!("REV {rev:.0}"));
-            });
-        } else {
-            ui.label(
-                RichText::new(tr!("settings-radio-key-transmitter-to-obtain-readings")).weak(),
-            );
+        if board_is_hermes_lite {
+            ui.label(tr!("settings-radio-live-power-detector-readings"));
+            if let Some((fwd, rev)) = detector_readings {
+                ui.horizontal(|ui| {
+                    ui.monospace(format!("FWD {fwd:.0}"));
+                    ui.monospace(format!("REV {rev:.0}"));
+                });
+            } else {
+                ui.label(
+                    RichText::new(tr!("settings-radio-key-transmitter-to-obtain-readings")).weak(),
+                );
+            }
+            ui.end_row();
         }
-        ui.end_row();
 
         ui.label(tr!("settings-radio-power-amplifier"));
         crate::chrome::checkbox(
@@ -1098,37 +1103,37 @@ pub(in crate::app) fn settings_hpsdr_tab(
         });
         ui.end_row();
     });
-    // ── Forward-detector power calibration ──
+    // ── Forward-detector power calibration (Hermes-Lite 2, Protocol 1) ──
+    if board_is_hermes_lite {
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
     ui.label(
-        RichText::new("Transmit power calibration").size(14.0).strong().color(crate::theme::CYAN()),
+        RichText::new(tr!("settings-radio-hl2-transmit-power-calibration")).size(14.0).strong().color(crate::theme::CYAN()),
     );
     ui.label(
         RichText::new(
-            "The calibration is made from forward detector readings and measured RF output power.",
+            tr!("settings-radio-hl2-calibration-intro"),
         )
         .weak(),
     );
     ui.checkbox(
         &mut cfg.hpsdr.logarithmic_swr,
-        "Use logarithmic detectors for SWR",
+        tr!("settings-radio-hl2-use-logarithmic-detectors"),
     )
-    .on_hover_text(
-        "Enable when using an external bridge with logarithmic forward and reverse power detectors, such as AD8307-based detectors. Leave disabled when using a conventional linear detector bridge.",
-    );
+    .on_hover_text(tr!("settings-radio-hl2-log-swr-help"));
+    ui.label(RichText::new(tr!("settings-radio-hl2-log-swr-apply-note")).weak());
     ui.add_space(3.0);
     if !wizard.active {
         ui.horizontal(|ui| {
             let points = &cfg.hpsdr.power_meter.points;
             ui.label(format!(
                 "{} — {} calibration points, {:.0} W full scale",
-                if points.is_empty() { "Not calibrated" } else { "Calibration stored" },
+                if points.is_empty() { tr!("settings-radio-hl2-not-calibrated") } else { tr!("settings-radio-hl2-calibration-stored") },
                 points.len(),
                 cfg.hpsdr.power_meter.full_scale_w,
             ));
-            if ui.button("Start calibration").clicked() {
+            if ui.button(tr!("settings-radio-hl2-start-calibration")).clicked() {
                 wizard.active = true;
                 // The first point is a measured detector baseline at zero RF
                 // output. It is not assumed to be ADC count zero: detectors such
@@ -1137,15 +1142,15 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 wizard.power_entry.clear();
                 wizard.use_dbm = true;
                 wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
-                wizard.status = "Set TX output to zero watts, key the transmitter, let the FWD detector settle, then record the zero-watt reference.".into();
+                wizard.status = tr!("settings-radio-hl2-zero-reference-instructions").to_string().into();
             }
         });
         if !cfg.hpsdr.power_meter.points.is_empty() {
             egui::Grid::new("hpsdr-power-calibration-existing").num_columns(2).striped(true).show(
                 ui,
                 |ui| {
-                    ui.label(RichText::new("FWD detector").weak());
-                    ui.label(RichText::new("Power (W)").weak());
+                    ui.label(RichText::new(tr!("settings-radio-hl2-forward-detector")).weak());
+                    ui.label(RichText::new(tr!("settings-radio-hl2-power-watts")).weak());
                     ui.end_row();
                     for point in &cfg.hpsdr.power_meter.points {
                         ui.monospace(format!("{:.0}", point.reading));
@@ -1156,36 +1161,36 @@ pub(in crate::app) fn settings_hpsdr_tab(
             );
         }
     } else {
-        ui.label("Use the CW key and keep the transmitter keyed while taking readings. First record the detector baseline with zero RF output; then increase TX Power for each measured point.");
+        ui.label(tr!("settings-radio-hl2-wizard-procedure"));
         if wizard.points.is_empty() {
             ui.horizontal(|ui| {
-                ui.label("Zero-watt reference");
+                ui.label(tr!("settings-radio-hl2-zero-watt-reference"));
                 let fwd = detector_readings.map(|(fwd, _)| fwd);
                 ui.label(match fwd {
-                    Some(v) => format!("FWD detector: {v:.0}"),
-                    None => "FWD detector: unavailable — key TX".into(),
+                    Some(v) => format!("{}: {v:.0}", tr!("settings-radio-hl2-forward-detector")),
+                    None => tr!("settings-radio-hl2-detector-unavailable-key-tx").to_string(),
                 });
-                if ui.add_enabled(fwd.is_some(), egui::Button::new("Record zero reference")).clicked() {
+                if ui.add_enabled(fwd.is_some(), egui::Button::new(tr!("settings-radio-hl2-record-zero-reference"))).clicked() {
                     if let Some(reading) = fwd {
                         wizard.points.push(sdroxide_types::PowerCalibrationPoint { reading, power_w: 0.0 });
-                        wizard.status = format!("Zero-watt reference recorded at detector reading {reading:.0}. Set the lowest useful TX Power, measure the RF output with TinySA, and record the first power point.");
+                        wizard.status = format!("{} {reading:.0}. {}", tr!("settings-radio-hl2-zero-reference-recorded"), tr!("settings-radio-hl2-zero-reference-next-step"));
                     }
                 }
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Measured power unit");
+            ui.label(tr!("settings-radio-hl2-measured-power-unit"));
             ComboBox::from_id_salt("hpsdr-power-cal-units")
-                .selected_text(if wizard.use_dbm { "dBm (50 Ω)" } else { "Watts" })
+                .selected_text(if wizard.use_dbm { tr!("settings-radio-hl2-dbm-50-ohm") } else { tr!("settings-radio-hl2-watts") })
                 .show_styled(ui, |ui| {
-                    if ui.selectable_label(wizard.use_dbm, "dBm (50 Ω)").clicked() {
+                    if ui.selectable_label(wizard.use_dbm, tr!("settings-radio-hl2-dbm-50-ohm")).clicked() {
                         wizard.use_dbm = true;
                     }
-                    if ui.selectable_label(!wizard.use_dbm, "Watts").clicked() {
+                    if ui.selectable_label(!wizard.use_dbm, tr!("settings-radio-hl2-watts")).clicked() {
                         wizard.use_dbm = false;
                     }
                 });
-            ui.label("Full scale");
+            ui.label(tr!("settings-radio-hl2-full-scale"));
             ComboBox::from_id_salt("hpsdr-power-cal-fullscale")
                 .selected_text(format!("{:.0} W", wizard.full_scale_w))
                 .show_styled(ui, |ui| {
@@ -1200,39 +1205,39 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 });
         });
         ui.horizontal(|ui| {
-            ui.label(if wizard.use_dbm { "TinySA power (dBm, 50 Ω)" } else { "Measured power (W)" });
-            ui.add(egui::TextEdit::singleline(&mut wizard.power_entry).desired_width(100.0).hint_text(if wizard.use_dbm { "-10.0" } else { "0.1" }));
+            ui.label(if wizard.use_dbm { tr!("settings-radio-hl2-tinysa-power-dbm") } else { tr!("settings-radio-hl2-measured-power-watts") });
+            ui.add(egui::TextEdit::singleline(&mut wizard.power_entry).desired_width(100.0).hint_text(if wizard.use_dbm { tr!("settings-radio-hl2-dbm-placeholder") } else { tr!("settings-radio-hl2-watts-placeholder") }));
             let fwd = detector_readings.map(|(fwd, _)| fwd);
-            ui.label(match fwd { Some(v) => format!("FWD detector: {v:.0}"), None => "FWD detector: unavailable — key TX".into() });
-            if ui.add_enabled(fwd.is_some(), egui::Button::new("Record")).clicked() {
+            ui.label(match fwd { Some(v) => format!("{}: {v:.0}", tr!("settings-radio-hl2-forward-detector")), None => tr!("settings-radio-hl2-detector-unavailable-key-tx").to_string() });
+            if ui.add_enabled(fwd.is_some(), egui::Button::new(tr!("settings-radio-hl2-record"))).clicked() {
                 match (wizard.power_entry.trim().parse::<f32>(), fwd) {
                     (Ok(value), Some(reading)) if value.is_finite() => {
                         let power_w = if wizard.use_dbm { 10.0_f32.powf((value - 30.0) / 10.0) } else { value };
                         let previous = wizard.points.last().copied();
                         if wizard.points.first().map_or(true, |p| p.power_w != 0.0) {
-                            wizard.status = "Record the zero-watt detector reference before recording measured power.".into();
+                            wizard.status = tr!("settings-radio-hl2-record-zero-first").to_string().into();
                         } else if !power_w.is_finite() || power_w <= 0.0 {
-                            wizard.status = "Enter a positive, finite measured power.".into();
+                            wizard.status = tr!("settings-radio-hl2-positive-finite-power").to_string().into();
                         } else if previous.is_some_and(|p| reading <= p.reading || power_w < p.power_w) {
-                            wizard.status = "This point must have a higher FWD reading and no lower power than the previous point.".into();
+                            wizard.status = tr!("settings-radio-hl2-point-must-increase").to_string().into();
                         } else if power_w > wizard.full_scale_w * 1.25 {
-                            wizard.status = "Measured power exceeds 125% of the selected full-scale range.".into();
+                            wizard.status = tr!("settings-radio-hl2-over-125-percent").to_string().into();
                         } else {
                             wizard.points.push(sdroxide_types::PowerCalibrationPoint { reading, power_w });
                             wizard.power_entry.clear();
-                            wizard.status = format!("Recorded point {}. Advance the TX Power slider, measure again, and record the next point.", wizard.points.len());
+                            wizard.status = format!("{} {}. {}", tr!("settings-radio-hl2-recorded-point"), wizard.points.len(), tr!("settings-radio-hl2-next-point"));
                         }
                     }
-                    (Ok(_), _) => wizard.status = "The measured power must be a finite number.".into(),
-                    (Err(_), _) => wizard.status = "Enter the measured power before recording.".into(),
+                    (Ok(_), _) => wizard.status = tr!("settings-radio-hl2-power-finite").to_string().into(),
+                    (Err(_), _) => wizard.status = tr!("settings-radio-hl2-enter-power-first").to_string().into(),
                 }
             }
         });
         egui::Grid::new("hpsdr-power-calibration-staged").num_columns(2).striped(true).show(
             ui,
             |ui| {
-                ui.label(RichText::new("FWD detector").weak());
-                ui.label(RichText::new("Power (W)").weak());
+                ui.label(RichText::new(tr!("settings-radio-hl2-forward-detector")).weak());
+                ui.label(RichText::new(tr!("settings-radio-hl2-power-watts")).weak());
                 ui.end_row();
                 for point in &wizard.points {
                     ui.monospace(format!("{:.0}", point.reading));
@@ -1242,7 +1247,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
             },
         );
         ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr!("settings-radio-hl2-cancel")).clicked() {
                 wizard.active = false;
                 wizard.points.clear();
                 wizard.status.clear();
@@ -1252,11 +1257,11 @@ pub(in crate::app) fn settings_hpsdr_tab(
                 points: wizard.points.clone(),
             };
             let valid = wizard.points.len() >= 3 && calibration.validate().is_ok();
-            if ui.add_enabled(valid, egui::Button::new("Write Table")).clicked() {
+            if ui.add_enabled(valid, egui::Button::new(tr!("settings-radio-hl2-write-table"))).clicked() {
                 cfg.hpsdr.power_meter = calibration;
                 cmds.push(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen: false });
                 wizard.active = false;
-                wizard.status = "Calibration table written and applied.".into();
+                wizard.status = tr!("settings-radio-hl2-calibration-written").to_string().into();
             }
         });
         if !wizard.status.is_empty() {
@@ -1264,6 +1269,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
         }
     }
     ui.ctx().data_mut(|data| data.insert_temp(wizard_id, wizard));
+    }
 
     hpsdr_oc_table(ui, cfg);
     ui.add_space(6.0);
