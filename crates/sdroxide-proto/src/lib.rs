@@ -2458,9 +2458,7 @@ mod tests {
     /// position, so the HPSDR options must remain appended after `oc_table`.
     #[test]
     fn hl2_meter_wire_fields_roundtrip() {
-        use sdroxide_types::{
-            HpsdrConfig, PowerCalibrationPoint, PowerMeterCalibration, TxMeters,
-        };
+        use sdroxide_types::{HpsdrConfig, PowerCalibrationPoint, PowerMeterCalibration, TxMeters};
 
         let config = HpsdrConfig {
             logarithmic_swr: true,

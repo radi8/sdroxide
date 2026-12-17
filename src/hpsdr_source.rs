@@ -877,11 +877,7 @@ impl IqSource for HpsdrSource {
 
     fn tx_telemetry(&mut self) -> Option<sdroxide_types::TxTelemetry> {
         let rx = self.rx.as_ref()?;
-        let swr = if self.logarithmic_swr {
-            rx.swr_log_detector()?
-        } else {
-            rx.swr()?
-        };
+        let swr = if self.logarithmic_swr { rx.swr_log_detector()? } else { rx.swr()? };
         Some(sdroxide_types::TxTelemetry {
             fwd_w: None,
             swr: Some(swr),
@@ -897,10 +893,7 @@ impl IqSource for HpsdrSource {
     }
 
     fn power_detector_peak_reading(&self) -> Option<f32> {
-        self.rx
-            .as_ref()?
-            .take_power_detector_peak_reading()
-            .map(f32::from)
+        self.rx.as_ref()?.take_power_detector_peak_reading().map(f32::from)
     }
 
     /// The board's own ADC-overflow flag — see [`IqSource::adc_overload`]. It

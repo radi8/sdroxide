@@ -6050,8 +6050,8 @@ fn engine_thread(
                         // telemetry takes precedence where a backend supplies it.
                         let calibrated_fwd = detector_readings
                             .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
-                        let calibrated_fwd_peak = detector_peak
-                            .and_then(|peak| engine.power_meter.power_w_at(peak));
+                        let calibrated_fwd_peak =
+                            detector_peak.and_then(|peak| engine.power_meter.power_w_at(peak));
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
 
@@ -6064,9 +6064,11 @@ fn engine_thread(
                             match calibrated_hl2_fwd.filter(|w| w.is_finite() && *w >= 0.0) {
                                 Some(measured) => {
                                     let shown = match engine.tx_power_held {
-                                        Some((held, at)) => {
-                                            tx_power_ballistics(held, measured, now.duration_since(at))
-                                        }
+                                        Some((held, at)) => tx_power_ballistics(
+                                            held,
+                                            measured,
+                                            now.duration_since(at),
+                                        ),
                                         None => measured,
                                     };
                                     engine.tx_power_held = Some((shown, now));

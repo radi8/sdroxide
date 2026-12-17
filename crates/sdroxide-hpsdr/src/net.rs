@@ -1465,8 +1465,7 @@ fn hl2_swr_from_log_detector(fwd: u16, rev: u16) -> Option<f32> {
     if difference <= 0.0 {
         return Some(HL2_SWR_MAX);
     }
-    let return_loss_db =
-        HL2_LOG_SWR_RL_OFFSET_DB + difference / HL2_LOG_SWR_COUNTS_PER_DB;
+    let return_loss_db = HL2_LOG_SWR_RL_OFFSET_DB + difference / HL2_LOG_SWR_COUNTS_PER_DB;
     let gamma = 10.0_f32.powf(-return_loss_db / 20.0);
     if gamma >= 1.0 {
         return Some(HL2_SWR_MAX);

@@ -387,10 +387,7 @@ mod power_meter_calibration_tests {
     #[test]
     fn over_range_after_an_above_full_scale_calibration_point_does_not_fall_back() {
         let mut calibration = curve();
-        calibration.points.push(PowerCalibrationPoint {
-            reading: 1100.0,
-            power_w: 125.0,
-        });
+        calibration.points.push(PowerCalibrationPoint { reading: 1100.0, power_w: 125.0 });
         assert!(calibration.validate().is_ok());
         assert_eq!(calibration.power_w_at(1100.0), Some(125.0));
         assert_eq!(calibration.power_w_at(1101.0), Some(125.0));

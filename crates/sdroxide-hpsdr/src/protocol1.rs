@@ -428,7 +428,6 @@ fn decode_ep6_status(cc: &[u8], info: &mut Ep6Info) {
     }
 }
 
-
 /// Turn a Hermes-Lite 2's AIN5 reading into degrees Celsius.
 ///
 /// The sensor is an MCP9700-class part: 500 mV at 0 °C, 10 mV per degree above
