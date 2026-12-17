@@ -6055,48 +6055,6 @@ fn engine_thread(
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
 
-                        // No rolling-mean sampling: the displayed HL2 value is
-                        // the interval peak, converted through the calibration.
-
-                        let mean_over_window = |forward: bool| -> (Option<f32>, Option<f32>) {
-                            let now = Instant::now();
-                            let start = now - Duration::from_secs(1);
-                            let mut values: Vec<(Instant, f32)> = detector_samples.iter()
-                                .filter_map(|(at, fwd, rev)| {
-                                    let raw = if forward { *fwd } else { *rev }?;
-                                    engine.power_meter.power_w_at(raw).map(|watts| (*at, watts))
-                                })
-                                .collect();
-                            values.sort_by_key(|(at, _)| *at);
-                            let peak = values.iter().map(|(_, watts)| *watts)
-                                .reduce(f32::max);
-                            let mut weighted = 0.0_f64;
-                            let mut covered = 0.0_f64;
-                            for (index, (at, watts)) in values.iter().enumerate() {
-                                let next = values.get(index + 1).map(|(next_at, _)| *next_at).unwrap_or(now);
-                                let from = (*at).max(start);
-                                let to = next.min(now);
-                                if to > from {
-                                    let seconds = to.duration_since(from).as_secs_f64();
-                                    weighted += f64::from(*watts) * seconds;
-                                    covered += seconds;
-                                }
-                            }
-                            let mean = (covered > 0.0)
-                                .then_some((weighted / covered) as f32);
-                            (peak, mean)
-                        };
-                        let (sample_fwd_peak, sample_fwd_mean) = mean_over_window(true);
-                        let (sample_rev_peak, sample_rev_mean) = mean_over_window(false);
-                        trace!(
-                            fwd_peak_w = ?sample_fwd_peak,
-                            fwd_mean_w = ?sample_fwd_mean,
-                            rev_peak_w = ?sample_rev_peak,
-                            rev_mean_w = ?sample_rev_mean,
-                            samples = detector_samples.len(),
-                            "HL2 calibrated rolling detector power"
-                        );
-
                         // The calibrated HL2 detector is the only source that
                         // needs software ballistics. Native rig telemetry and an
                         // amplifier's own meter already have their own response
