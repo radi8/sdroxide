@@ -1699,7 +1699,6 @@ impl HpsdrRx {
         if self.tx.is_some() {
             tracing::info!("HPSDR: TX end");
             self.dev.transmitting.store(false, Ordering::Relaxed);
-            self.dev.power_detector_samples.lock().unwrap_or_else(|e| e.into_inner()).clear();
             let _ = self.dev.ctrl.send(Ctrl::TxOff);
         }
     }
