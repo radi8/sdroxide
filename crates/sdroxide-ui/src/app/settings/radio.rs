@@ -792,7 +792,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
         ui.label(tr!("settings-radio-waiting-configuration-machine-radio-attached"));
         return;
     };
-    let board_ip = cfg.hpsdr.selected_ip.as_deref().or(cfg.hpsdr.manual_ip.as_deref());
+    let board_ip = cfg.hpsdr.manual_ip.as_deref().or(cfg.hpsdr.selected_ip.as_deref());
     let board_is_hermes_lite = board_ip
         .and_then(|ip| devices.iter().find(|device| device.ip == ip))
         .is_some_and(|device| device.board.starts_with("Hermes-Lite"));
