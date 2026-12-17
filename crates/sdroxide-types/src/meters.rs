@@ -39,8 +39,9 @@ pub struct PowerCalibrationPoint {
 /// zero (for example, an AD8307 has a non-zero output at its noise floor).
 /// Subsequent detector readings must increase strictly, while corresponding
 /// power values must be non-decreasing: equal adjacent wattage values are
-/// permitted, but decreasing values are rejected. Readings outside the
-/// recorded range are out of range: the curve is never extrapolated.
+/// permitted, but decreasing values are rejected. Readings below the measured
+/// baseline are unavailable; readings above the last point saturate at the
+/// greater of the last calibrated power and the selected display full scale.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PowerMeterCalibration {
@@ -101,12 +102,13 @@ impl PowerMeterCalibration {
 
     /// Convert a detector reading to watts by linear interpolation.
     ///
-    /// Interpolate only within the recorded range. The zero-watt reference
-    /// maps its measured detector baseline to zero; values below that baseline
-    /// and above the highest measured point saturate at the selected full
-    /// scale rather than becoming unavailable. This lets the TX meter indicate
-    /// an over-range detector reading by pegging at full scale; it does not
-    /// extrapolate a wattage beyond the calibration curve.
+    /// Interpolate within the recorded range. The zero-watt reference maps its
+    /// measured detector baseline to zero; values below that baseline are
+    /// unavailable. Above the last measured point, return the greater of the
+    /// last calibrated power and the selected display full scale. This keeps
+    /// the meter pegged at full scale without allowing a 125%-scale calibration
+    /// point to make the reading fall when the detector moves beyond it. No
+    /// wattage is extrapolated beyond the calibration curve.
     /// Invalid or incomplete curves return `None`.
     pub fn power_w_at(&self, reading: f32) -> Option<f32> {
         if !reading.is_finite() || reading < 0.0 {
@@ -126,7 +128,7 @@ impl PowerMeterCalibration {
         }
         let last = self.points.last()?;
         if reading > last.reading {
-            return Some(self.full_scale_w);
+            return Some(last.power_w.max(self.full_scale_w));
         }
 
         for pair in self.points.windows(2) {
@@ -380,6 +382,18 @@ mod power_meter_calibration_tests {
         assert_eq!(calibration.power_w_at(800.0), Some(55.0));
         assert_eq!(calibration.power_w_at(1000.0), Some(100.0));
         assert_eq!(calibration.power_w_at(1001.0), Some(100.0));
+    }
+
+    #[test]
+    fn over_range_after_a_125_percent_calibration_point_does_not_fall_back() {
+        let mut calibration = curve();
+        calibration.points.push(PowerCalibrationPoint {
+            reading: 1100.0,
+            power_w: 120.0,
+        });
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(1100.0), Some(120.0));
+        assert_eq!(calibration.power_w_at(1101.0), Some(120.0));
     }
 
     #[test]
