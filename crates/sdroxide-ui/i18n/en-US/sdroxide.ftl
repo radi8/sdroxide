@@ -7072,3 +7072,6 @@ settings-radio-hl2-enter-power-first = Enter the measured power before recording
 settings-radio-hl2-cancel = Cancel
 settings-radio-hl2-write-table = Write Table
 settings-radio-hl2-calibration-written = Calibration table written and applied.
+
+settings-radio-hl2-calibration-points = calibration points
+settings-radio-hl2-full-scale-lower = full scale
