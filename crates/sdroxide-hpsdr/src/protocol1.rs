@@ -553,7 +553,6 @@ pub(crate) fn run(ctx: ThreadCtx) {
         fwd_power_raw,
         rev_power_raw,
         fwd_power_peak_raw,
-        power_detector_samples,
         transmitting,
         mut tx,
         ctrl,
@@ -885,15 +884,6 @@ pub(crate) fn run(ctx: ThreadCtx) {
                         temp_centi_c.store((c * 100.0) as i32, Ordering::Relaxed);
                     }
                     if hermes_lite {
-                        if transmitting.load(Ordering::Relaxed)
-                            && (info.fwd_power_raw.is_some() || info.rev_power_raw.is_some())
-                        {
-                            let now = Instant::now();
-                            let mut samples = power_detector_samples.lock().unwrap_or_else(|e| e.into_inner());
-                            samples.push_back((now, info.fwd_power_raw, info.rev_power_raw));
-                            let cutoff = now - Duration::from_millis(1200);
-                            while samples.front().is_some_and(|(at, _, _)| *at < cutoff) { samples.pop_front(); }
-                        }
                         if let Some(raw) = info.fwd_power_raw {
                             let next = match fwd_ema {
                                 Some(old) => old + HL2_POWER_EMA_ALPHA * (f32::from(raw) - old),
