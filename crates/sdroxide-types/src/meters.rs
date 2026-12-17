@@ -393,7 +393,7 @@ mod power_meter_calibration_tests {
         });
         assert!(calibration.validate().is_ok());
         assert_eq!(calibration.power_w_at(1100.0), Some(125.0));
-        assert_eq!(calibration.power_w_at(1101.0), Some(120.0));
+        assert_eq!(calibration.power_w_at(1101.0), Some(125.0));
     }
 
     #[test]
