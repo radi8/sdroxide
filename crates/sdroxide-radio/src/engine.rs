@@ -6090,6 +6090,9 @@ fn engine_thread(
                             tele.swr,
                             tele.rfl_w.or(calibrated_rfl),
                         );
+                        // Keep the previous validity guard for every source,
+                        // including native telemetry and amplifier readings.
+                        let fwd_w = fwd_w.filter(|w| w.is_finite() && *w >= 0.0);
 
                         TxMeters {
                             fwd_w,
