@@ -792,7 +792,8 @@ pub(in crate::app) fn settings_hpsdr_tab(
         ui.label(tr!("settings-radio-waiting-configuration-machine-radio-attached"));
         return;
     };
-    let board_is_hermes_lite = cfg.hpsdr.selected_ip.as_deref()
+    let board_ip = cfg.hpsdr.selected_ip.as_deref().or(cfg.hpsdr.manual_ip.as_deref());
+    let board_is_hermes_lite = board_ip
         .and_then(|ip| devices.iter().find(|device| device.ip == ip))
         .is_some_and(|device| device.board.starts_with("Hermes-Lite"));
     let wizard_id = ui.make_persistent_id("hpsdr-power-calibration-wizard");
@@ -1128,10 +1129,12 @@ pub(in crate::app) fn settings_hpsdr_tab(
         ui.horizontal(|ui| {
             let points = &cfg.hpsdr.power_meter.points;
             ui.label(format!(
-                "{} — {} calibration points, {:.0} W full scale",
+                "{} — {} {} · {:.0} W {}",
                 if points.is_empty() { tr!("settings-radio-hl2-not-calibrated") } else { tr!("settings-radio-hl2-calibration-stored") },
                 points.len(),
+                tr!("settings-radio-hl2-calibration-points"),
                 cfg.hpsdr.power_meter.full_scale_w,
+                tr!("settings-radio-hl2-full-scale-lower"),
             ));
             if ui.button(tr!("settings-radio-hl2-start-calibration")).clicked() {
                 wizard.active = true;
