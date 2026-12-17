@@ -6044,9 +6044,10 @@ fn engine_thread(
                         // amplifier trips on its own SWR by itself.
                         // Apply the same measured detector curve independently
                         // to forward and reverse counts. The detector baseline is
-                        // the zero-watt point; readings outside the calibrated
-                        // range deliberately remain unavailable. Native telemetry
-                        // takes precedence where a backend supplies it.
+                        // the zero-watt point; readings below that baseline remain
+                        // unavailable, while readings above the last point saturate
+                        // at max(last calibrated power, display full scale). Native
+                        // telemetry takes precedence where a backend supplies it.
                         let calibrated_fwd = detector_readings
                             .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
                         let calibrated_fwd_peak = detector_peak
@@ -6054,12 +6055,9 @@ fn engine_thread(
                         let calibrated_rfl = detector_readings
                             .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
 
-                        // Independent one-second, time-weighted mean of the raw
-                        // detector samples. Convert every sample through the
-                        // configured calibration first: averaging ADC counts
-                        // would be wrong for logarithmic detectors, and doing
-                        // the same for linear detectors keeps one consistent path.
-                        let detector_samples = engine.source.power_detector_samples();
+                        // No rolling-mean sampling: the displayed HL2 value is
+                        // the interval peak, converted through the calibration.
+
                         let mean_over_window = |forward: bool| -> (Option<f32>, Option<f32>) {
                             let now = Instant::now();
                             let start = now - Duration::from_secs(1);
@@ -6099,30 +6097,41 @@ fn engine_thread(
                             "HL2 calibrated rolling detector power"
                         );
 
+                        // The calibrated HL2 detector is the only source that
+                        // needs software ballistics. Native rig telemetry and an
+                        // amplifier's own meter already have their own response
+                        // characteristics and must pass through unchanged.
+                        let calibrated_hl2_fwd = calibrated_fwd_peak.or(calibrated_fwd);
+                        let calibrated_hl2_fwd = if tele.fwd_w.is_none() {
+                            match calibrated_hl2_fwd.filter(|w| w.is_finite() && *w >= 0.0) {
+                                Some(measured) => {
+                                    let shown = match engine.tx_power_held {
+                                        Some((held, at)) => {
+                                            tx_power_ballistics(held, measured, now.duration_since(at))
+                                        }
+                                        None => measured,
+                                    };
+                                    engine.tx_power_held = Some((shown, now));
+                                    Some(shown)
+                                }
+                                None => {
+                                    engine.tx_power_held = None;
+                                    None
+                                }
+                            }
+                        } else {
+                            engine.tx_power_held = None;
+                            calibrated_hl2_fwd
+                        };
+
+                        // Native telemetry takes precedence over the calibrated
+                        // HL2 reading. If an amplifier is feeding its own meter,
+                        // amp_tx_meter likewise replaces the radio-side value.
                         let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
-                            tele.fwd_w.or(calibrated_fwd_peak).or(calibrated_fwd),
+                            tele.fwd_w.or(calibrated_hl2_fwd),
                             tele.swr,
                             tele.rfl_w.or(calibrated_rfl),
                         );
-                        // Apply prompt-attack / slow-release TX ballistics to
-                        // calibrated watts. The interval peak above preserves
-                        // short modulation peaks between 30 Hz meter updates.
-                        let fwd_w = match fwd_w.filter(|w| w.is_finite() && *w >= 0.0) {
-                            Some(measured) => {
-                                let shown = match engine.tx_power_held {
-                                    Some((held, at)) => {
-                                        tx_power_ballistics(held, measured, now.duration_since(at))
-                                    }
-                                    None => measured,
-                                };
-                                engine.tx_power_held = Some((shown, now));
-                                Some(shown)
-                            }
-                            None => {
-                                engine.tx_power_held = None;
-                                None
-                            }
-                        };
 
                         TxMeters {
                             fwd_w,
